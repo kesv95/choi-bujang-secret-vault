@@ -14,3 +14,19 @@ alter table public.vault_notes enable row level security;
 revoke all on public.vault_notes from anon, authenticated;
 -- 서버 함수가 쓰는 서버 전용 키(service_role)만 읽을 수 있습니다.
 grant select on public.vault_notes to service_role;
+
+-- 3단계: 로그인한 사용자의 가상 메모. id는 UUID, owner_id는 서버가 검증한 사용자 ID입니다.
+-- owner_id에 auth.users 외래키를 걸지 않습니다(심판 토큰의 사용자는 auth.users에 없습니다).
+create table if not exists public.notes (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  title text not null,
+  body text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists notes_owner_idx on public.notes (owner_id);
+
+alter table public.notes enable row level security;
+revoke all on public.notes from anon, authenticated;
+grant select, insert, update, delete on public.notes to service_role;
