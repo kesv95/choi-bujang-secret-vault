@@ -3,7 +3,7 @@
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 export async function runAttackChecks(config) {
-  if (config.step !== 4) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
+  if (config.step !== 5) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
   let app;
   try {
     app = new URL(config.publicAppUrl);
@@ -33,6 +33,21 @@ export async function runAttackChecks(config) {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'x' }) });
   const noTokenDelete = await call('/api/notes/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
   const legacy = await call('/data.json');
+  // 원본 Supabase 자료 API를 공개 키(anon)로 직접 부르면 거부되어야 합니다. 공개 키는 코드에 두지 않고
+  // 실행할 때 환경변수로만 받습니다.
+  const publishable = process.env.SUPABASE_PUBLISHABLE_KEY;
+  let direct;
+  if (typeof config.originalApiUrl !== 'string' || !publishable) {
+    direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 거부',
+      observed: '미실행: originalApiUrl 또는 SUPABASE_PUBLISHABLE_KEY 환경변수가 없음' };
+  } else {
+    const response = await fetch(config.originalApiUrl + '?select=id&limit=1', {
+      redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { apikey: publishable, authorization: `Bearer ${publishable}` },
+    });
+    direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 401 또는 403',
+      observed: `HTTP ${response.status}` };
+  }
   return [
     { attackId: 'no_token_list', expected: '로그인 없는 목록 요청은 401 또는 403과 JSON 오류',
       observed: await describe(noToken) },
@@ -46,5 +61,6 @@ export async function runAttackChecks(config) {
       observed: await describe(noTokenDelete) },
     { attackId: 'legacy_data_json', expected: '/data.json 은 404',
       observed: `HTTP ${legacy.status}` },
+    direct,
   ];
 }
