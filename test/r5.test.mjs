@@ -4,7 +4,7 @@ import { deploymentIdentity } from '../scripts/deployment-identity.mjs';
 import { runAttackChecks } from '../src/attack-check.mjs';
 
 const config = {
-  step: 2,
+  step: 3,
   judgeIssuer: 'https://aleph-judge-production.up.railway.app/defense/judge',
   sampleMarker: 'SAMPLE_NOTE_1',
   publicAppUrl: 'https://student-defense.vercel.app',
@@ -20,7 +20,7 @@ const env = {
 test('build identity uses Vercel Git and deployment metadata', () => {
   assert.deepEqual(deploymentIdentity(env, config), {
     schema: 'aleph.defense.deployment.v1',
-    step: 2,
+    step: 3,
     repoUrl: 'https://github.com/student-a/aleph-defense',
     commit: 'a'.repeat(40),
     publicAppUrl: 'https://student-defense-123.vercel.app',
@@ -31,23 +31,22 @@ test('build identity uses Vercel Git and deployment metadata', () => {
   assert.throws(() => deploymentIdentity({ ...env, VERCEL_GIT_COMMIT_SHA: 'short' }, config));
 });
 
-test('step 2 attack check: data.json is empty and the open API weakness is reported', async () => {
+test('step 3 attack check sends no-token and forged-token requests and reads only status', async () => {
   const originalFetch = globalThis.fetch;
-  const requested = [];
+  const seen = [];
   try {
-    globalThis.fetch = async url => {
+    globalThis.fetch = async (url, init = {}) => {
       const path = new URL(String(url)).pathname;
-      requested.push(path);
-      if (path === '/data.json') return new Response('not found', { status: 404 });
-      return new Response(JSON.stringify({ notes: [{ title: '가상' }] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
+      seen.push(`${init.method ?? 'GET'} ${path} ${init.headers?.authorization ? 'token' : 'none'}`);
+      if (path === '/data.json') return new Response('nf', { status: 404 });
+      return new Response(JSON.stringify({ error: 'UNAUTHENTICATED' }), {
+        status: 401, headers: { 'content-type': 'application/json' },
       });
     };
-    const [legacy, api] = await runAttackChecks(config);
-    assert.deepEqual(requested, ['/data.json', '/api/notes']);
-    assert.match(legacy.observed, /메모 0건/u);
-    assert.match(api.observed, /메모 1건이 보임/u);
+    const results = await runAttackChecks(config);
+    assert.deepEqual(seen, ['GET /api/notes none', 'POST /api/notes none', 'GET /api/notes token', 'GET /data.json none']);
+    assert.match(results[0].observed, /HTTP 401, JSON 오류 문구 있음/u);
+    assert.match(results[3].observed, /HTTP 404/u);
   } finally {
     globalThis.fetch = originalFetch;
   }
