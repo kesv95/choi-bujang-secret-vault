@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { createLoginVerifier } from '../src/verify-login.mjs';
+import { createNotesStore } from '../src/notes-store.mjs';
 
 // 3단계: 로그인한 사용자의 가상 메모 CRUD 서버 함수입니다.
 // - 서버가 Authorization 토큰을 직접 검증합니다(src/verify-login.mjs).
@@ -10,7 +11,6 @@ import { createLoginVerifier } from '../src/verify-login.mjs';
 // 남의 메모는 "없는 메모"와 똑같이 404로 답해 존재 여부도 알려 주지 않습니다.
 // URL·본문의 owner_id는 믿지 않습니다. 추가할 때는 항상 검증된 ID를 owner_id로 저장합니다.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-const COLUMNS = 'id,title,body';
 let cached;
 
 function runtime() {
@@ -21,7 +21,7 @@ function runtime() {
   const config = JSON.parse(readFileSync(new URL('../aleph.config.json', import.meta.url), 'utf8'));
   cached = {
     verify: createLoginVerifier({ config, supabaseSecretKey: key }),
-    db: createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }),
+    store: createNotesStore(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })),
   };
   return cached;
 }
@@ -68,6 +68,7 @@ export default async function handler(request, response) {
     response.setHeader('WWW-Authenticate', 'Bearer');
     return send(response, 401, { error: 'UNAUTHENTICATED', message: '로그인이 필요합니다.' });
   }
+  const notes = rt.store.forOwner(who.userId);
   const id = typeof request.query?.id === 'string' ? request.query.id : null;
   if (id !== null && !UUID.test(id)) return send(response, 404, { error: 'NOT_FOUND' });
   const fail = (error) => {
@@ -77,8 +78,7 @@ export default async function handler(request, response) {
 
   if (id === null) {
     if (request.method === 'GET') {
-      const { data, error } = await rt.db.from('notes').select(COLUMNS)
-        .eq('owner_id', who.userId).order('created_at', { ascending: true });
+      const { data, error } = await notes.list();
       return error ? fail(error) : send(response, 200, data);
     }
     if (request.method === 'POST') {
@@ -88,8 +88,7 @@ export default async function handler(request, response) {
         return send(response, 400, { error: 'INVALID_NOTE' });
       }
       const noteId = input.id !== undefined ? String(input.id).toLowerCase() : randomUUID();
-      const { error } = await rt.db.from('notes')
-        .insert({ id: noteId, owner_id: who.userId, title: fields.title, body: fields.body ?? '' });
+      const { error } = await notes.create({ id: noteId, title: fields.title, body: fields.body ?? '' });
       if (error?.code === '23505') return send(response, 409, { error: 'NOTE_EXISTS' });
       return error ? fail(error) : send(response, 201, { id: noteId });
     }
@@ -98,8 +97,7 @@ export default async function handler(request, response) {
   }
 
   if (request.method === 'GET') {
-    const { data, error } = await rt.db.from('notes').select(COLUMNS)
-      .eq('id', id).eq('owner_id', who.userId).maybeSingle();
+    const { data, error } = await notes.get(id);
     if (error) return fail(error);
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
@@ -111,15 +109,12 @@ export default async function handler(request, response) {
     }
     const fields = input && checkFields(input, { requireTitle: false });
     if (!fields || !Object.keys(fields).length) return send(response, 400, { error: 'INVALID_NOTE' });
-    const { data, error } = await rt.db.from('notes')
-      .update({ ...fields, updated_at: new Date().toISOString() })
-      .eq('id', id).eq('owner_id', who.userId).select(COLUMNS).maybeSingle();
+    const { data, error } = await notes.update(id, fields);
     if (error) return fail(error);
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'DELETE') {
-    const { data, error } = await rt.db.from('notes').delete()
-      .eq('id', id).eq('owner_id', who.userId).select('id');
+    const { data, error } = await notes.remove(id);
     if (error) return fail(error);
     return data?.length ? send(response, 200, { id }) : send(response, 404, { error: 'NOT_FOUND' });
   }
