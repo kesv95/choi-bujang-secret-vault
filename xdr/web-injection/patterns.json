@@ -1,0 +1,31 @@
+{
+  "schema": "aleph.xdr.patterns.v1",
+  "moduleKey": "web-injection",
+  "source": "MITRE ATT&CK T1190",
+  "patterns": [
+    {
+      "id": "sql-fragment",
+      "name": "요청 인자 안의 SQL 구문 반복",
+      "condition": "같은 주소의 요청에 SQL 구문 표기가 8번 이상 반복됨(주소 안의 union select, or 1=1, 주석 표기 포함)",
+      "evidence": "MITRE ATT&CK T1190 Exploit Public-Facing Application: 공개 앱의 입력 칸에 SQL 구문을 넣어 조회를 조작하는 것이 대표적인 악용 경로입니다."
+    },
+    {
+      "id": "script-tag",
+      "name": "스크립트 태그 삽입 표식",
+      "condition": "요청 인자에 스크립트 태그(<script)나 스크립트 삽입 표식이 8번 이상 반복됨",
+      "evidence": "MITRE ATT&CK T1190 Exploit Public-Facing Application: 입력 값에 스크립트를 심어 공개 앱이 그대로 실행하게 하려는 시도입니다."
+    },
+    {
+      "id": "path-traversal",
+      "name": "경로 거슬러 올라가기(../) 반복",
+      "condition": "경로 인자에 ../ 또는 경로 이탈 표기가 8번 이상 반복됨",
+      "evidence": "MITRE ATT&CK T1190 Exploit Public-Facing Application: 경로를 거슬러 올라가 허용되지 않은 파일에 닿으려는 공개 앱 악용 형태입니다."
+    },
+    {
+      "id": "command-separator",
+      "name": "명령 구분자 삽입",
+      "condition": "요청 인자에 명령 구분자 표기(; | && 등)가 8번 이상 반복됨",
+      "evidence": "MITRE ATT&CK T1190 Exploit Public-Facing Application: 입력 값에 명령 구분자를 끼워 서버 명령을 덧붙이려는 시도입니다."
+    }
+  ]
+}
