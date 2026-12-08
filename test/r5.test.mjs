@@ -4,7 +4,7 @@ import { deploymentIdentity } from '../scripts/deployment-identity.mjs';
 import { runAttackChecks } from '../src/attack-check.mjs';
 
 const config = {
-  step: 3,
+  step: 4,
   judgeIssuer: 'https://aleph-judge-production.up.railway.app/defense/judge',
   sampleMarker: 'SAMPLE_NOTE_1',
   publicAppUrl: 'https://student-defense.vercel.app',
@@ -20,7 +20,7 @@ const env = {
 test('build identity uses Vercel Git and deployment metadata', () => {
   assert.deepEqual(deploymentIdentity(env, config), {
     schema: 'aleph.defense.deployment.v1',
-    step: 3,
+    step: 4,
     repoUrl: 'https://github.com/student-a/aleph-defense',
     commit: 'a'.repeat(40),
     publicAppUrl: 'https://student-defense-123.vercel.app',
@@ -31,7 +31,7 @@ test('build identity uses Vercel Git and deployment metadata', () => {
   assert.throws(() => deploymentIdentity({ ...env, VERCEL_GIT_COMMIT_SHA: 'short' }, config));
 });
 
-test('step 3 attack check sends no-token and forged-token requests and reads only status', async () => {
+test('step 4 attack check sends no-token and forged-token requests and reads only status', async () => {
   const originalFetch = globalThis.fetch;
   const seen = [];
   try {
@@ -44,9 +44,11 @@ test('step 3 attack check sends no-token and forged-token requests and reads onl
       });
     };
     const results = await runAttackChecks(config);
-    assert.deepEqual(seen, ['GET /api/notes none', 'POST /api/notes none', 'GET /api/notes token', 'GET /data.json none']);
+    assert.deepEqual(seen, ['GET /api/notes none', 'POST /api/notes none', 'GET /api/notes token',
+      'PUT /api/notes/00000000-0000-4000-8000-000000000000 none',
+      'DELETE /api/notes/00000000-0000-4000-8000-000000000000 none', 'GET /data.json none']);
     assert.match(results[0].observed, /HTTP 401, JSON 오류 문구 있음/u);
-    assert.match(results[3].observed, /HTTP 404/u);
+    assert.match(results[5].observed, /HTTP 404/u);
   } finally {
     globalThis.fetch = originalFetch;
   }
