@@ -50,3 +50,9 @@ create policy notes_update_own on public.notes for update to authenticated
   using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
 create policy notes_delete_own on public.notes for delete to authenticated
   using ((select auth.uid()) = owner_id);
+
+-- 5단계: 직접 접근 길 닫기. 브라우저는 /api(Vercel 서버 함수)로만 메모를 다룹니다.
+-- 메모 테이블의 PUBLIC·anon·authenticated 직접 권한을 모두 회수하고, 서버 전용 키(service_role)만 남깁니다.
+-- (RLS와 위 정책은 켜 둔 채 남겨 두어, 나중에 실수로 권한이 다시 열려도 본인 행만 보이게 하는 두 번째 방어선이 됩니다.)
+revoke all on table public.notes from public, anon, authenticated;
+grant select, insert, update, delete on table public.notes to service_role;
