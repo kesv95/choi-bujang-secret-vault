@@ -6,8 +6,9 @@ import { createLoginVerifier } from '../src/verify-login.mjs';
 // 3단계: 로그인한 사용자의 가상 메모 CRUD 서버 함수입니다.
 // - 서버가 Authorization 토큰을 직접 검증합니다(src/verify-login.mjs).
 // - 서버 전용 키는 환경변수에서만 읽고, 응답·로그에 넣지 않습니다.
-// - 주의: 아직 소유자 검사는 하지 않습니다. 로그인한 B가 A의 메모 ID를 알면 /:id 경로로 접근할 수
-//   있습니다. 이 허점은 4단계에서 고칩니다(README 참고).
+// 4단계: 모든 읽기·수정·삭제는 DB의 owner_id가 검증된 사용자 ID와 같은 행에만 적용합니다.
+// 남의 메모는 "없는 메모"와 똑같이 404로 답해 존재 여부도 알려 주지 않습니다.
+// URL·본문의 owner_id는 믿지 않습니다. 추가할 때는 항상 검증된 ID를 owner_id로 저장합니다.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const COLUMNS = 'id,title,body';
 let cached;
@@ -97,22 +98,28 @@ export default async function handler(request, response) {
   }
 
   if (request.method === 'GET') {
-    const { data, error } = await rt.db.from('notes').select(COLUMNS).eq('id', id).maybeSingle();
+    const { data, error } = await rt.db.from('notes').select(COLUMNS)
+      .eq('id', id).eq('owner_id', who.userId).maybeSingle();
     if (error) return fail(error);
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'PUT') {
     const input = readBody(request);
+    // 소유자 변경 시도는 거부합니다(본문의 owner_id는 자기 ID와 같을 때만 무시하고 넘어갑니다).
+    if (input && input.owner_id !== undefined && input.owner_id !== who.userId) {
+      return send(response, 403, { error: 'OWNER_CHANGE_FORBIDDEN', message: '소유자는 바꿀 수 없습니다.' });
+    }
     const fields = input && checkFields(input, { requireTitle: false });
     if (!fields || !Object.keys(fields).length) return send(response, 400, { error: 'INVALID_NOTE' });
     const { data, error } = await rt.db.from('notes')
       .update({ ...fields, updated_at: new Date().toISOString() })
-      .eq('id', id).select(COLUMNS).maybeSingle();
+      .eq('id', id).eq('owner_id', who.userId).select(COLUMNS).maybeSingle();
     if (error) return fail(error);
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'DELETE') {
-    const { data, error } = await rt.db.from('notes').delete().eq('id', id).select('id');
+    const { data, error } = await rt.db.from('notes').delete()
+      .eq('id', id).eq('owner_id', who.userId).select('id');
     if (error) return fail(error);
     return data?.length ? send(response, 200, { id }) : send(response, 404, { error: 'NOT_FOUND' });
   }
