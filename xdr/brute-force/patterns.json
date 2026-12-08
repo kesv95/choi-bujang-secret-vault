@@ -1,0 +1,25 @@
+{
+  "schema": "aleph.xdr.patterns.v1",
+  "moduleKey": "brute-force",
+  "source": "MITRE ATT&CK T1110",
+  "patterns": [
+    {
+      "id": "burst-same-source",
+      "name": "짧은 시간 같은 주소의 로그인 실패 연속",
+      "condition": "같은 출발 주소에서 몇 분 안에 로그인 실패가 15건 이상 이어짐(30건 이상이면 더 뚜렷함)",
+      "evidence": "MITRE ATT&CK T1110 Brute Force: 짧은 시간에 같은 출처의 인증 실패가 이어지는 것이 비밀번호 대입의 대표 신호입니다."
+    },
+    {
+      "id": "spray-many-accounts",
+      "name": "여러 계정에 같은 비밀번호 대입",
+      "condition": "같은 출발 주소가 서로 다른 계정 5개 이상에 연속으로 실패(8개 이상이면 더 뚜렷함)",
+      "evidence": "MITRE ATT&CK T1110.003 Password Spraying: 하나의 비밀번호를 여러 계정에 돌려 가며 넣는 형태입니다."
+    },
+    {
+      "id": "guess-single-account",
+      "name": "한 계정에 비밀번호를 바꿔 가며 반복 대입",
+      "condition": "한 계정에 로그인 실패가 15건 이상 이어지고 성공이 없음",
+      "evidence": "MITRE ATT&CK T1110.001 Password Guessing: 한 계정에 비밀번호를 바꿔 가며 반복해서 넣는 형태입니다."
+    }
+  ]
+}

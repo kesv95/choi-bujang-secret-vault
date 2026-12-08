@@ -1,0 +1,106 @@
+{
+  "schema": "aleph.xdr.deny-rules.v1",
+  "moduleKey": "brute-force",
+  "rules": [
+    {
+      "ruleId": "xdr.brute-force.deny.203.0.113.10",
+      "effect": "deny",
+      "match": {
+        "source": "203.0.113.10"
+      },
+      "alertIds": [
+        "bf-01",
+        "bf-02"
+      ],
+      "expiresAt": "2026-09-27T01:12:40.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.198.51.100.20",
+      "effect": "deny",
+      "match": {
+        "source": "198.51.100.20"
+      },
+      "alertIds": [
+        "bf-03"
+      ],
+      "expiresAt": "2026-09-27T01:14:02.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.192.0.2.30",
+      "effect": "deny",
+      "match": {
+        "source": "192.0.2.30"
+      },
+      "alertIds": [
+        "bf-04"
+      ],
+      "expiresAt": "2026-09-27T01:20:11.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.203.0.113.21",
+      "effect": "deny",
+      "match": {
+        "source": "203.0.113.21"
+      },
+      "alertIds": [
+        "bf-05"
+      ],
+      "expiresAt": "2026-09-27T01:21:00.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.198.51.100.44",
+      "effect": "deny",
+      "match": {
+        "source": "198.51.100.44"
+      },
+      "alertIds": [
+        "bf-06"
+      ],
+      "expiresAt": "2026-09-27T03:02:15.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.203.0.113.15",
+      "effect": "deny",
+      "match": {
+        "source": "203.0.113.15"
+      },
+      "alertIds": [
+        "bf-07"
+      ],
+      "expiresAt": "2026-09-27T03:05:40.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.192.0.2.18",
+      "effect": "deny",
+      "match": {
+        "source": "192.0.2.18"
+      },
+      "alertIds": [
+        "bf-08"
+      ],
+      "expiresAt": "2026-09-27T05:10:02.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.198.51.100.8",
+      "effect": "deny",
+      "match": {
+        "source": "198.51.100.8"
+      },
+      "alertIds": [
+        "bf-09"
+      ],
+      "expiresAt": "2026-09-27T06:22:18.000Z"
+    },
+    {
+      "ruleId": "xdr.brute-force.deny.203.0.113.40",
+      "effect": "deny",
+      "match": {
+        "source": "203.0.113.40"
+      },
+      "alertIds": [
+        "bf-10"
+      ],
+      "expiresAt": "2026-09-27T07:40:01.000Z"
+    }
+  ]
+}
