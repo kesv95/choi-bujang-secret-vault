@@ -29,9 +29,9 @@
 </head>
 <body>
   <main>
-    <div class="eyebrow">BYTE BACK · 3단계 진짜 로그인</div>
+    <div class="eyebrow">BYTE BACK · 5단계 서버 한곳으로</div>
     <h1>점령된 자료실</h1>
-    <p>로그인한 사람만 자기 가상 메모를 볼 수 있습니다. 서버가 토큰을 직접 검증합니다. 아래 기록은 모두 실습을 위해 만든 가상 자료입니다.</p>
+    <p>로그인한 사람만 자기 가상 메모를 볼 수 있습니다. 로그인과 자료 요청은 모두 서버를 거치고, 서버가 토큰을 직접 검증합니다. 아래 기록은 모두 실습을 위해 만든 가상 자료입니다.</p>
     <div id="status" class="notice" role="status" aria-live="polite">상태를 확인하는 중입니다.</div>
 
     <section id="auth" hidden>
@@ -62,28 +62,52 @@
     </section>
   </main>
   <script type="module">
-    // Project URL과 publishable key는 공개용입니다. 서버 전용 키는 이 파일에 없습니다.
-    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.2';
-    const SUPABASE_URL = 'https://synlzyrywyvqyjrihfne.supabase.co';
-    const PUBLISHABLE_KEY = 'sb_publishable_XFWPKPtlc-cjQKpJLRFhHw_O-d5fRl9';
-    const supabase = createClient(SUPABASE_URL, PUBLISHABLE_KEY);
+    // 5단계: 이 화면은 Supabase를 직접 부르지 않습니다. 로그인과 메모 요청은 모두 같은 서버(/api/...)로 갑니다.
     const $ = (id) => document.getElementById(id);
-    let session = null;
+    let token = null;
     let editingId = null;
+    let refreshTimer = null;
 
     function say(message, ok = false) {
       $('status').textContent = message;
       $('status').className = ok ? 'notice ok' : 'notice';
     }
 
-    async function api(path, options = {}) {
+    async function post(path, body, headers = {}) {
       const response = await fetch(path, {
-        ...options,
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+        method: 'POST', cache: 'no-store', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body ?? {}),
       });
       let data = null;
       try { data = await response.json(); } catch { /* JSON이 아닌 응답 */ }
+      return { ok: response.ok, status: response.status, data };
+    }
+
+    function scheduleRefresh(seconds) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { refresh(); }, Math.max(30, (seconds || 3600) - 60) * 1000);
+    }
+
+    async function refresh() {
+      const result = await post('/api/auth/refresh');
+      if (result.ok && result.data?.access_token) {
+        token = result.data.access_token;
+        scheduleRefresh(result.data.expires_in);
+        return result.data;
+      }
+      token = null;
+      return null;
+    }
+
+    async function api(path, options = {}, retried = false) {
+      const response = await fetch(path, {
+        ...options, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      });
+      let data = null;
+      try { data = await response.json(); } catch { /* JSON이 아닌 응답 */ }
+      if (response.status === 401 && !retried && await refresh()) return api(path, options, true);
       if (!response.ok) throw new Error((data && (data.message || data.error)) || '요청이 거부되었습니다 (' + response.status + ')');
       return data;
     }
@@ -138,37 +162,43 @@
       catch (error) { say(error.message); }
     }
 
-    function show(current) {
-      session = current;
-      $('auth').hidden = Boolean(current);
-      $('vault').hidden = !current;
-      if (current) {
-        $('who').textContent = '로그인 중: ' + current.user.email;
+    function show(session) {
+      $('auth').hidden = Boolean(session);
+      $('vault').hidden = !session;
+      if (session) {
+        $('who').textContent = '로그인 중: ' + (session.email ?? '');
         say('로그인했습니다. 내 가상 메모를 불러옵니다.', true);
         load();
       } else {
+        clearTimeout(refreshTimer);
+        token = null;
         $('notes').replaceChildren();
         resetForm();
         say('로그아웃 상태입니다. 로그인하면 가상 메모가 보입니다.');
       }
     }
 
-    $('login-form').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const { error } = await supabase.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
-      if (error) say('로그인 실패: ' + error.message);
-      else $('password').value = '';
-    });
-    $('signup').addEventListener('click', async () => {
+    async function enter(path) {
       if (!$('login-form').reportValidity()) return;
-      const { data, error } = await supabase.auth.signUp({ email: $('email').value, password: $('password').value });
-      if (error) say('가입 실패: ' + error.message);
-      else if (!data.session) say('가입 요청을 받았습니다. 메일의 확인 링크를 누른 뒤 로그인하세요.', true);
+      const result = await post(path, { email: $('email').value, password: $('password').value });
       $('password').value = '';
-    });
+      if (!result.ok) {
+        say((path.endsWith('login') ? '로그인 실패: ' : '가입 실패: ') + (result.data?.message ?? '요청을 처리하지 못했습니다.'));
+      } else if (result.data?.confirmation_required) {
+        say('가입 요청을 받았습니다. 메일의 확인 링크를 누른 뒤 로그인하세요.', true);
+      } else {
+        token = result.data.access_token;
+        scheduleRefresh(result.data.expires_in);
+        show(result.data);
+      }
+    }
+
+    $('login-form').addEventListener('submit', (event) => { event.preventDefault(); enter('/api/auth/login'); });
+    $('signup').addEventListener('click', () => enter('/api/auth/signup'));
     $('logout').addEventListener('click', async () => {
-      const { error } = await supabase.auth.signOut();
-      if (error) say('로그아웃 실패: ' + error.message);
+      const result = await post('/api/auth/logout', {}, token ? { Authorization: 'Bearer ' + token } : {});
+      if (!result.ok) say('로그아웃 실패: 잠시 뒤 다시 시도해 주세요.');
+      else show(null);
     });
     $('note-cancel').addEventListener('click', resetForm);
     $('note-form').addEventListener('submit', async (event) => {
@@ -183,9 +213,7 @@
       } catch (error) { say(error.message); }
     });
 
-    supabase.auth.onAuthStateChange((_event, current) => show(current));
-    const { data } = await supabase.auth.getSession();
-    show(data.session);
+    show(await refresh());
   </script>
 </body>
 </html>
