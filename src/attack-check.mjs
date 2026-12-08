@@ -3,7 +3,7 @@
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 export async function runAttackChecks(config) {
-  if (config.step !== 3) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
+  if (config.step !== 4) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
   let app;
   try {
     app = new URL(config.publicAppUrl);
@@ -29,6 +29,9 @@ export async function runAttackChecks(config) {
   const noTokenWrite = await call('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'x' }) });
   const fake = await call('/api/notes', { headers: { authorization: `Bearer ${forged}` } });
+  const noTokenWrite2 = await call('/api/notes/00000000-0000-4000-8000-000000000000', {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'x' }) });
+  const noTokenDelete = await call('/api/notes/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
   const legacy = await call('/data.json');
   return [
     { attackId: 'no_token_list', expected: '로그인 없는 목록 요청은 401 또는 403과 JSON 오류',
@@ -37,6 +40,10 @@ export async function runAttackChecks(config) {
       observed: await describe(noTokenWrite) },
     { attackId: 'forged_token_list', expected: '서명 없는 가짜 토큰은 401 또는 403',
       observed: await describe(fake) },
+    { attackId: 'no_token_update', expected: '로그인 없는 수정은 401 또는 403',
+      observed: await describe(noTokenWrite2) },
+    { attackId: 'no_token_delete', expected: '로그인 없는 삭제는 401 또는 403',
+      observed: await describe(noTokenDelete) },
     { attackId: 'legacy_data_json', expected: '/data.json 은 404',
       observed: `HTTP ${legacy.status}` },
   ];
