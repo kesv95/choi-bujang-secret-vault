@@ -73,7 +73,7 @@ export function decide(alert) {
     }
     let confidence = best.score;
     if (level >= 10) confidence += 0.1;
-    else if (level <= 5) confidence -= 0.1;
+    else if (level <= 5) confidence -= 0.05; // 낮은 수준은 한 단계만 낮춥니다. 패턴이 맞는 애매한 경보는 알림으로 남습니다.
     if (succeeded) confidence -= 0.05; // 실패 뒤 성공은 본인 오타일 수 있어 한 단계 낮춥니다.
     if (!tagged && best.score < 1) confidence -= 0.05;
     // 막으려면 출발 주소가 분명해야 합니다. 주소가 없으면 알림까지만.

@@ -76,8 +76,8 @@
     },
     {
       "alertId": "bf-13",
-      "action": "record",
-      "confidence": 0.45,
+      "action": "alert",
+      "confidence": 0.5,
       "reason": "짧은 시간 같은 주소의 로그인 실패 연속 (실패 3건, 규칙 수준 5)"
     },
     {
@@ -94,8 +94,8 @@
     },
     {
       "alertId": "bf-16",
-      "action": "record",
-      "confidence": 0.45,
+      "action": "alert",
+      "confidence": 0.5,
       "reason": "짧은 시간 같은 주소의 로그인 실패 연속 (실패 3건, 규칙 수준 5)"
     },
     {
@@ -173,7 +173,7 @@
   ],
   "counts": {
     "block": 10,
-    "alert": 7,
-    "record": 11
+    "alert": 9,
+    "record": 9
   }
 }
