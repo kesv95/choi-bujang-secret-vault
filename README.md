@@ -32,6 +32,12 @@
 3. 복구 뒤 1~9단계를 다시 봅니다: `npm run decider:test`(4건 통과), `npm run detect:test`(6건 통과), `npm run test:r5`·`npm run test:package`, 그리고 4단계 A·B 계정 절차(로그인 없이 `/api/notes`는 401, B가 A의 메모를 `GET`/`PUT`/`DELETE`하면 404, `owner_id`를 바꾸면 403, 공개 키로 원본 자료 API를 직접 부르면 권한 오류).
 4. 위 항목은 직접 실행한 결과만 근거로 적으세요. 이 README를 쓸 때 아직 실행하지 않은 시험은 **미실행**입니다.
 
+### 10단계 실행 기록 (2026-12-11)
+
+- **실행함**: 배포 주소에서 임시 시험 계정 A·B로 ① B가 시험 ID로 메모 생성(사본 저장) → 변조 `PUT` → `POST /api/notes/restore`로 복원(원래 제목·내용으로 돌아오고 `content_sha256` 일치, 다른 메모 그대로) ② 삭제 뒤 복원(같은 ID로 되살아남) ③ 이미 같은 상태에서 복원(`restored:false`) ④ A가 B의 메모를 복원·백업·조회·수정·삭제하려 하면 404, 사본 없는 ID 404, `owner_id` 위조 403, 같은 ID로 가로채기 생성 409, 로그인 없이 401, 가짜 토큰 401, `/data.json` 404. 시험 계정과 시험 행(메모·사본·감사 기록)은 시험 뒤 모두 지웠습니다.
+- **실행함(가상 DB)**: `test:restore`와 같은 시험 코드 8건 통과(복원 5건·정책 사본 3건), 정책 사본 해시 재계산.
+- **이 환경에서 미실행**: `npm install`, `npm run test:restore`·`policy:*` 명령 자체, `npm run bundle`, `npm run decider:test`·`detect:test` 재실행, 4단계 A·B 절차 전체(위 ④가 일부를 대신 확인).
+
 ### 9단계 이하 규칙 (유지)
 
 - 9단계 `burst_read`(`src/detect.mjs`): 같은 사용자의 조회(GET)가 10분 안에 120건을 넘으면 회수를 제안(실제 회수는 미연결).
