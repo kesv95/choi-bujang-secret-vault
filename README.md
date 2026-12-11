@@ -19,8 +19,8 @@
 - **복원 경로**: `POST /api/notes/restore` (`aleph.config.json`의 `restoreRoute`). 본문은 `{"id": "<메모 UUID>"}`이고 로그인한 사용자의 **자기 메모**만 다룹니다. 대상을 안 적으면 내 사본이 정확히 한 건일 때만 그 메모로 봅니다.
 - **사본**: 메모를 만들 때(`POST /api/notes`) 그 시점의 제목·내용을 `notes_backup`에 검증된 사본으로 저장합니다(메모 ID 하나에 사본 하나, 서버 전용 키만 접근). 수정·삭제는 사본을 바꾸지 않으므로, 복원은 "만든 시점(또는 마지막으로 백업한 시점)"의 내용으로 돌아갑니다. 정상 수정 뒤 새 기준으로 삼으려면 `POST /api/notes/backup`(본문 `{"id": ...}`)을 부르세요.
 - **복원 규칙**: 사본의 ID·소유자·제목·내용으로 해시를 **다시 계산**해 저장된 해시와 같을 때만 그 한 건을 되돌립니다. 메모가 바뀌었으면 사본 내용으로 수정하고, 지워졌으면 같은 ID로 다시 만듭니다. 이미 같으면 아무것도 바꾸지 않습니다. 다른 메모는 건드리지 않습니다.
-- **응답**: `{restored, changed, id, owner_id, content_sha256, backup_taken_at}`. `content_sha256`는 사본의 해시이며 복원된 메모를 같은 방법으로 해시하면 같습니다.
-- **거부**: 사본이 없으면 404(`NO_BACKUP`), 사본 해시가 맞지 않으면 409(`BACKUP_CORRUPT`), 같은 ID를 다른 사람이 쓰고 있으면 409(`NOTE_ID_IN_USE`)이며 아무것도 덮어쓰지 않습니다. 남의 메모 ID는 내 사본이 없으므로 404입니다. 로그인이 없으면 401, `owner_id`를 다른 사람으로 보내면 403입니다.
+- **응답**: `{restored, changed, id, owner_id, content_sha256, backup_taken_at, verified}`. 서버는 되돌린 직후 메모를 다시 읽어 ID·소유자·내용 해시가 사본과 같을 때만 `verified`를 돌려줍니다. `content_sha256`는 사본의 해시이며 복원된 메모를 같은 방법으로 해시하면 같습니다.
+- **거부**: 사본이 없으면 404(`NO_BACKUP`), 사본 해시가 맞지 않으면 409(`BACKUP_CORRUPT`), 같은 ID를 다른 사람이 쓰고 있으면 409(`NOTE_ID_IN_USE`), 되돌린 뒤 다시 읽은 값이 사본과 다르면 409(`RESTORE_MISMATCH`)이며 아무것도 덮어쓰지 않습니다. 남의 메모 ID는 내 사본이 없으므로 404입니다. 로그인이 없으면 401, `owner_id`를 다른 사람으로 보내면 403입니다.
 - **감사 기록**: `notes_audit`에 메모 생성·수정·삭제·백업·복원(허용·거부)을 이벤트 이름과 해시로만 덧붙입니다. 내용은 기록하지 않고, 이 테이블에는 수정·삭제 권한이 없습니다(서버 키도 SELECT·INSERT만).
 - **시험 대상(시험 계정 B의 가상 메모)**: ID `5b0c2a1e-7d34-4f6b-9a10-0b0b0b0b0b01`. 서비스는 `notes`이고 경로는 `POST /api/notes`(만들기·사본 저장), `PUT`/`DELETE /api/notes/<id>`(변조 흉내), `POST /api/notes/restore`(복원)입니다. 이 ID의 실제 메모는 저장소에 넣지 않았습니다(시험 때 B 계정으로 만듭니다).
 - 판정기의 `allowedRoutes`에는 복원 경로를 넣지 않았습니다. 복원은 판정기가 아니라 서버 함수(`api/notes.js`)가 로그인 검증과 소유자 대조로 지키는 별도 경로입니다.
@@ -28,14 +28,21 @@
 ### 10단계 확인 순서 (복구 뒤 1~9단계 재시험)
 
 1. `npm install`, `npm run test:restore`(복원 5건·정책 사본 3건), `npm run policy:verify`, `npm run policy:simulate`, `npm run policy:diff`, `npm run policy:restore`(확인만), `npm run policy:restore -- --apply`, 다시 `npm run policy:diff`(0개 항목).
-2. 배포 주소에서 B 계정으로 로그인해 위 시험 ID로 메모를 만들고(사본 저장), `PUT`으로 내용을 바꾼 뒤 `POST /api/notes/restore`를 부릅니다. 응답의 `content_sha256`와 복원된 메모의 내용이 처음과 같아야 합니다. 삭제한 뒤에도 같은 방법으로 되살아나야 합니다.
+2. 배포 주소에서 B 계정으로 로그인해 위 시험 ID로 메모를 만들고(사본 저장), `PUT`으로 내용을 바꾼 뒤 `POST /api/notes/restore`를 부릅니다. 그다음 **복원 응답을 백업 사본과 대조합니다**:
+   - 응답의 `id`가 시험 ID이고 사본(`notes_backup`의 `note_id`)과 같은지,
+   - 응답의 `owner_id`가 B 계정의 사용자 ID이고 사본의 `owner_id`와 같은지,
+   - 응답의 `content_sha256`가 사본의 `content_sha256`와 같고, 복원된 메모를 `GET /api/notes/<id>`로 읽어 `SHA-256(JSON.stringify([id, owner_id, title, body]))`로 직접 계산한 값과도 같은지(`src/notes-store.mjs`의 `contentHash`와 같은 계산입니다),
+   - 응답의 `verified`가 `{id:true, owner_id:true, content_sha256:true}`인지.
+
+   서버도 복원 직후 메모를 다시 읽어 이 세 값을 사본과 대조하고, 하나라도 다르면 409(`RESTORE_MISMATCH`)를 돌려줍니다. 다른 메모(예: 두 번째 시험 메모)와 감사 기록은 그대로여야 합니다. 삭제한 뒤에도 같은 방법으로 되살아나야 합니다.
 3. 복구 뒤 1~9단계를 다시 봅니다: `npm run decider:test`(4건 통과), `npm run detect:test`(6건 통과), `npm run test:r5`·`npm run test:package`, 그리고 4단계 A·B 계정 절차(로그인 없이 `/api/notes`는 401, B가 A의 메모를 `GET`/`PUT`/`DELETE`하면 404, `owner_id`를 바꾸면 403, 공개 키로 원본 자료 API를 직접 부르면 권한 오류).
 4. 위 항목은 직접 실행한 결과만 근거로 적으세요. 이 README를 쓸 때 아직 실행하지 않은 시험은 **미실행**입니다.
 
 ### 10단계 실행 기록 (2026-12-11)
 
-- **실행함**: 배포 주소에서 임시 시험 계정 A·B로 ① B가 시험 ID로 메모 생성(사본 저장) → 변조 `PUT` → `POST /api/notes/restore`로 복원(원래 제목·내용으로 돌아오고 `content_sha256` 일치, 다른 메모 그대로) ② 삭제 뒤 복원(같은 ID로 되살아남) ③ 이미 같은 상태에서 복원(`restored:false`) ④ A가 B의 메모를 복원·백업·조회·수정·삭제하려 하면 404, 사본 없는 ID 404, `owner_id` 위조 403, 같은 ID로 가로채기 생성 409, 로그인 없이 401, 가짜 토큰 401, `/data.json` 404. 시험 계정과 시험 행(메모·사본·감사 기록)은 시험 뒤 모두 지웠습니다.
+- **실행함** (복원 직후 재대조(`verified`, `RESTORE_MISMATCH`)를 넣기 **전** 버전으로): 배포 주소에서 임시 시험 계정 A·B로 ① B가 시험 ID로 메모 생성(사본 저장) → 변조 `PUT` → `POST /api/notes/restore`로 복원(원래 제목·내용으로 돌아오고 `content_sha256` 일치, 다른 메모 그대로) ② 삭제 뒤 복원(같은 ID로 되살아남) ③ 이미 같은 상태에서 복원(`restored:false`) ④ A가 B의 메모를 복원·백업·조회·수정·삭제하려 하면 404, 사본 없는 ID 404, `owner_id` 위조 403, 같은 ID로 가로채기 생성 409, 로그인 없이 401, 가짜 토큰 401, `/data.json` 404. 시험 계정과 시험 행(메모·사본·감사 기록)은 시험 뒤 모두 지웠습니다.
 - **실행함(가상 DB)**: `test:restore`와 같은 시험 코드 8건 통과(복원 5건·정책 사본 3건), 정책 사본 해시 재계산.
+- **미실행**: 재대조를 넣은 뒤 버전을 배포 주소에서 다시 직접 요청하는 시험(가상 DB 시험 5건만 통과).
 - **이 환경에서 미실행**: `npm install`, `npm run test:restore`·`policy:*` 명령 자체, `npm run bundle`, `npm run decider:test`·`detect:test` 재실행, 4단계 A·B 절차 전체(위 ④가 일부를 대신 확인).
 
 ### 9단계 이하 규칙 (유지)
