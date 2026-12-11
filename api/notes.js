@@ -126,6 +126,11 @@ async function handleAction({ request, response, notes, who, action }) {
     await safely('audit', () => notes.record('restore_refused', target, { reason: 'backup_corrupt' }));
     return send(response, 409, { error: 'BACKUP_CORRUPT' });
   }
+  if (result.status === 'restore_mismatch') {
+    logDeny('restore_mismatch');
+    await safely('audit', () => notes.record('restore_refused', target, { reason: 'restore_mismatch', after_sha256: result.after_sha256 }));
+    return send(response, 409, { error: 'RESTORE_MISMATCH' });
+  }
   await safely('audit', () => notes.record('restore_applied', target, {
     status: result.status, before_sha256: result.before_sha256 ?? null, after_sha256: result.content_sha256 }));
   return send(response, 200, {
@@ -135,6 +140,7 @@ async function handleAction({ request, response, notes, who, action }) {
     owner_id: result.owner_id,
     content_sha256: result.content_sha256,
     backup_taken_at: result.taken_at,
+    verified: { id: true, owner_id: true, content_sha256: true },
   });
 }
 
