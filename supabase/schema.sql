@@ -56,3 +56,38 @@ create policy notes_delete_own on public.notes for delete to authenticated
 -- (RLS와 위 정책은 켜 둔 채 남겨 두어, 나중에 실수로 권한이 다시 열려도 본인 행만 보이게 하는 두 번째 방어선이 됩니다.)
 revoke all on table public.notes from public, anon, authenticated;
 grant select, insert, update, delete on table public.notes to service_role;
+
+-- 10단계: 메모 한 건 복원용 사본(notes_backup)과 덧붙이기 전용 감사 기록(notes_audit).
+-- 둘 다 서버 전용 키(service_role)만 접근합니다. 메모 내용은 사본에만 있고, 감사 기록에는 해시와 이벤트 이름만 남깁니다.
+create table if not exists public.notes_backup (
+  note_id uuid primary key,
+  owner_id uuid not null,
+  title text not null,
+  body text not null default '',
+  content_sha256 text not null,
+  taken_at timestamptz not null default now()
+);
+create index if not exists notes_backup_owner_idx on public.notes_backup (owner_id);
+
+create table if not exists public.notes_audit (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  event text not null,
+  note_id uuid,
+  owner_id uuid not null,
+  detail text not null default '{}'
+);
+create index if not exists notes_audit_owner_idx on public.notes_audit (owner_id, at);
+
+alter table public.notes_backup enable row level security;
+alter table public.notes_audit enable row level security;
+revoke all on table public.notes_backup from public, anon, authenticated;
+revoke all on table public.notes_audit from public, anon, authenticated;
+grant select, insert, update on table public.notes_backup to service_role;
+-- 감사 기록은 읽기와 덧붙이기만 허용합니다(수정·삭제 권한 없음).
+grant select, insert on table public.notes_audit to service_role;
+-- 감사 기록과 사본 테이블은 비우기(truncate)·참조·트리거 권한도 주지 않습니다.
+revoke truncate, references, trigger on table public.notes_audit from service_role;
+revoke truncate, references, trigger on table public.notes_backup from service_role;
+revoke usage on sequence public.notes_audit_id_seq from public, anon, authenticated;
+grant usage, select on sequence public.notes_audit_id_seq to service_role;
