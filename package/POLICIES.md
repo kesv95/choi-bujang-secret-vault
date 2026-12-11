@@ -7,5 +7,6 @@
 | device_registered | 6 | 등록되지 않은 기기로 오는 자료실 요청 | `decider:test`의 미등록 기기 가상 요청이 deny·device_not_registered |
 | step_up_required | 7 | 평소와 다른 접속 신호가 겹치거나, 추가 확인 없이 민감 경로를 부르는 요청 | `decider:test`의 복합 이상 접속이 step_up, 다시 확인한 요청이 allow (가상 요청 연습, 실제 재로그인 차단은 미실행) |
 | resource_zones | 8 | 다른 구역 자료(메모 전체 목록, 공지 쓰기, 강사 자료)와 알 수 없는 경로·기능 이름 경로 | 가상 요청 시험에서 내 메모 읽기는 allow, 목록·공지 쓰기·강사 자료·`/notes/export`는 deny. 메모 주인 비교는 `api/notes.js`(직접 요청 시험은 미실행) |
+| burst_read (탐지, `src/detect.mjs`) | 9 | 같은 가명 사용자가 10분 안에 조회(GET)를 120건 넘게 하는 폭주(도플갱어의 긁어 가기) | `detect:test` 6건: 121건·200건은 propose_revocation, 120건·느린 조회·사용자 섞임은 observe (가상 사건 연습. 실제 회수는 미연결·미실행) |
 
 브라우저에서 버튼을 숨기는 것만으로 서버 접근이 차단됐다고 적지 마세요.
