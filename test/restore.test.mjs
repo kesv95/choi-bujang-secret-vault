@@ -56,6 +56,8 @@ test('변조된 메모 한 건만 사본으로 되돌리고 다른 메모는 그
   await b.update(N1, { title: '변조됨', body: 'EVIL' });
   const result = await b.restore(N1);
   assert.equal(result.status, 'restored');
+  assert.deepEqual(result.verified, { id: true, owner_id: true, content_sha256: true });
+  assert.equal(result.id, N1);
   assert.equal(result.owner_id, B);
   assert.equal(result.content_sha256, contentHash({ id: N1, owner_id: B, title: '원본 제목', body: '원본 내용' }));
   assert.equal((await b.get(N1)).data.body, '원본 내용');
