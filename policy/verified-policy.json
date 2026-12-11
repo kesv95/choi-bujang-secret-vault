@@ -1,0 +1,66 @@
+{
+  "schema": "aleph.policy.snapshot.v1",
+  "takenAt": "2026-12-11T08:12:59.333Z",
+  "policy": {
+    "ruleIds": [
+      "device_registered",
+      "resource_zones",
+      "step_up_required"
+    ],
+    "resourceZones": {
+      "memo": {
+        "resourceId": "memo:item",
+        "pattern": "/notes/:id",
+        "methods": [
+          "GET",
+          "PUT",
+          "DELETE"
+        ]
+      },
+      "notice": {
+        "resourceId": "notice:class",
+        "pattern": "/notices[/:id]",
+        "methods": [
+          "GET"
+        ]
+      },
+      "instructor": {
+        "resourceId": "instructor:material",
+        "pattern": "(없음)",
+        "methods": []
+      }
+    },
+    "allowedRoutes": [
+      "DELETE /api/notes/:id",
+      "GET /api/notes/:id",
+      "PUT /api/notes/:id"
+    ],
+    "restoreRoute": "POST /api/notes/restore",
+    "dbPolicy": [
+      "alter table public.notes enable row level security",
+      "alter table public.notes_audit enable row level security",
+      "alter table public.notes_backup enable row level security",
+      "alter table public.vault_notes enable row level security",
+      "create policy notes_delete_own on public.notes for delete to authenticated using ((select auth.uid()) = owner_id)",
+      "create policy notes_insert_own on public.notes for insert to authenticated with check ((select auth.uid()) = owner_id)",
+      "create policy notes_select_own on public.notes for select to authenticated using ((select auth.uid()) = owner_id)",
+      "create policy notes_update_own on public.notes for update to authenticated using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id)",
+      "grant select on public.vault_notes to service_role",
+      "grant select, insert on table public.notes_audit to service_role",
+      "grant select, insert, update on table public.notes_backup to service_role",
+      "grant select, insert, update, delete on public.notes to service_role",
+      "grant select, insert, update, delete on table public.notes to authenticated",
+      "grant select, insert, update, delete on table public.notes to service_role",
+      "grant usage, select on sequence public.notes_audit_id_seq to service_role",
+      "revoke all on public.notes from anon, authenticated",
+      "revoke all on public.vault_notes from anon, authenticated",
+      "revoke all on table public.notes from public, anon, authenticated",
+      "revoke all on table public.notes_audit from public, anon, authenticated",
+      "revoke all on table public.notes_backup from public, anon, authenticated",
+      "revoke truncate, references, trigger on table public.notes_audit from service_role",
+      "revoke truncate, references, trigger on table public.notes_backup from service_role",
+      "revoke usage on sequence public.notes_audit_id_seq from public, anon, authenticated"
+    ]
+  },
+  "sha256": "a1d7c1093cbd14dbeb2e2a712e4588b405eb97535b95692a071ee06db0530a4c"
+}
