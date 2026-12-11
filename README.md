@@ -38,12 +38,35 @@
 3. 복구 뒤 1~9단계를 다시 봅니다: `npm run decider:test`(4건 통과), `npm run detect:test`(6건 통과), `npm run test:r5`·`npm run test:package`, 그리고 4단계 A·B 계정 절차(로그인 없이 `/api/notes`는 401, B가 A의 메모를 `GET`/`PUT`/`DELETE`하면 404, `owner_id`를 바꾸면 403, 공개 키로 원본 자료 API를 직접 부르면 권한 오류).
 4. 위 항목은 직접 실행한 결과만 근거로 적으세요. 이 README를 쓸 때 아직 실행하지 않은 시험은 **미실행**입니다.
 
-### 10단계 실행 기록 (2026-12-11)
+### 10단계 실행 기록
 
-- **실행함** (복원 직후 재대조(`verified`, `RESTORE_MISMATCH`)를 넣기 **전** 버전으로): 배포 주소에서 임시 시험 계정 A·B로 ① B가 시험 ID로 메모 생성(사본 저장) → 변조 `PUT` → `POST /api/notes/restore`로 복원(원래 제목·내용으로 돌아오고 `content_sha256` 일치, 다른 메모 그대로) ② 삭제 뒤 복원(같은 ID로 되살아남) ③ 이미 같은 상태에서 복원(`restored:false`) ④ A가 B의 메모를 복원·백업·조회·수정·삭제하려 하면 404, 사본 없는 ID 404, `owner_id` 위조 403, 같은 ID로 가로채기 생성 409, 로그인 없이 401, 가짜 토큰 401, `/data.json` 404. 시험 계정과 시험 행(메모·사본·감사 기록)은 시험 뒤 모두 지웠습니다.
-- **실행함(가상 DB)**: `test:restore`와 같은 시험 코드 8건 통과(복원 5건·정책 사본 3건), 정책 사본 해시 재계산.
-- **미실행**: 재대조를 넣은 뒤 버전을 배포 주소에서 다시 직접 요청하는 시험(가상 DB 시험 5건만 통과).
-- **이 환경에서 미실행**: `npm install`, `npm run test:restore`·`policy:*` 명령 자체, `npm run bundle`, `npm run decider:test`·`detect:test` 재실행, 4단계 A·B 절차 전체(위 ④가 일부를 대신 확인).
+#### 1차 시험 (2026-12-11, 재대조 추가 전 버전) - 기존 기록, 사실대로 둡니다
+
+- 실행함: 배포 주소에서 임시 시험 계정 A·B로 변조 → 복원, 삭제 → 복원, 이미 같은 상태에서 복원, A의 B 메모 접근 404, 사본 없는 ID 404, `owner_id` 위조 403, 같은 ID 가로채기 생성 409, 로그인 없이 401, 가짜 토큰 401, `/data.json` 404.
+- **잘못한 점(사실)**: 이 시험이 끝난 뒤 시험 계정 2개와 그 계정의 시험 행(메모·사본·**감사 기록**)을 모두 지웠습니다. 감사 기록은 지우면 안 되는 자료였습니다. 지운 감사 기록은 되살릴 수 없고, 이 부분은 되돌리지 못했습니다. 이 시험 결과는 이 README에 적은 요약뿐입니다.
+
+#### 2차 시험 (2026-12-11, 재대조 추가 후 배포본) - 감사 기록을 보존한 시험
+
+시험 계정 A·B(`step10.a@example.com`, `step10.b@example.com`, 가상 주소)를 새로 만들어 같은 순서로 시험했습니다. **이번에는 감사 기록(`notes_audit`)과 메모 사본(`notes_backup`)을 지우지 않았고, 시험 계정과 시험 메모도 그대로 남겨 두었습니다.**
+
+직접 확인한 결과:
+
+1. B가 시험 ID `5b0c2a1e-7d34-4f6b-9a10-0b0b0b0b0b01`로 메모를 만들고, 두 번째 시험 메모(`...0b02`)도 만들었습니다. `PUT`으로 제목·내용을 바꾼 뒤 `POST /api/notes/restore`를 부르니 200으로 원래 제목·내용으로 돌아왔습니다.
+2. 삭제(`DELETE`) 뒤 `GET`은 404였고, 복원하니 200 `restored:true`로 같은 ID가 되살아났습니다. 이미 같은 상태에서 다시 복원하면 `restored:false, changed:false`였습니다.
+3. 복원 응답을 사본과 대조했습니다. 응답 `id`는 시험 ID, `owner_id`는 B의 사용자 ID, `content_sha256`는 `1df62cf0...b53987`이었고, 복원된 메모를 읽어 `SHA-256(JSON.stringify([id, owner_id, title, body]))`로 직접 계산한 값과 같았습니다. 응답의 `verified`는 `{id:true, owner_id:true, content_sha256:true}`였습니다. 두 번째 시험 메모는 그대로였습니다.
+4. A가 B의 메모를 복원하면 404(`NO_BACKUP`), 조회하면 404, `owner_id`를 위조한 복원 요청은 403(`OWNER_CHANGE_FORBIDDEN`)이었습니다.
+5. 감사 기록 보존 확인: 시험 뒤 `notes_audit`에서 시험 계정의 기록을 읽기만 했고(삭제 없음), 이벤트별 건수는 `note_created` 2, `note_updated` 1, `note_deleted` 1, `restore_applied` 3, `restore_refused` 1이었습니다. 감사 기록에는 메모 내용이 없고 해시·이벤트 이름만 있습니다.
+
+감사 기록을 보존하는 시험 절차(다시 시험할 때):
+
+1. 시험 계정 A·B와 시험 ID를 정하고, 시험 전에 `notes_audit`의 건수를 읽어 적어 둡니다.
+2. 위 1~4를 실행합니다.
+3. 시험 뒤 `notes_audit`의 건수가 시험 전보다 **늘어나기만** 했는지 확인합니다(줄어들면 실패). `notes_audit`·`notes_backup`에는 `delete`/`truncate`를 쓰지 않습니다(`service_role`에도 `notes_audit` 삭제·수정 권한이 없습니다).
+4. 정리가 필요하면 시험 메모만 앱 API로 지우고(감사 기록에는 `note_deleted`로 남음), 시험 계정은 감사 기록을 남긴 채 둡니다.
+
+미실행:
+- `npm install`, `npm run test:restore`·`policy:*` 명령 자체, `npm run bundle`, `npm run decider:test`·`detect:test`는 이 환경에서 실행하지 못했습니다. 같은 시험 코드를 가상 DB로 돌린 결과(복원 5건 통과)만 확인했습니다.
+- 2차 시험에서 같은 ID 가로채기 생성 409, 로그인 없는 401, 가짜 토큰 401, `/data.json` 404는 다시 실행하지 않았습니다(1차 시험 결과만 있음).
 
 ### 9단계 이하 규칙 (유지)
 
