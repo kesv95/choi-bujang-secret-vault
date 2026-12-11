@@ -10,6 +10,9 @@ import { createNotesStore } from '../src/notes-store.mjs';
 // 4단계: 모든 읽기·수정·삭제는 DB의 owner_id가 검증된 사용자 ID와 같은 행에만 적용합니다.
 // 남의 메모는 "없는 메모"와 똑같이 404로 답해 존재 여부도 알려 주지 않습니다.
 // URL·본문의 owner_id는 믿지 않습니다. 추가할 때는 항상 검증된 ID를 owner_id로 저장합니다.
+// 8단계: 이 함수가 다루는 자원은 메모 구역뿐입니다(자원 ID: memo:collection, memo:item). 요청 본문·화면 메뉴의
+// role 같은 값은 읽지 않고, 접근은 검증된 토큰의 사용자 ID와 DB에 저장된 owner_id 대조로만 정합니다.
+// 거부한 이유는 짧은 코드만 서버 로그에 남깁니다(토큰·메모 내용은 남기지 않습니다).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 let cached;
 
@@ -27,6 +30,7 @@ function runtime() {
 }
 
 const send = (response, status, body) => response.status(status).json(body);
+const logDeny = (reason) => console.warn(`notes denied: ${reason}`);
 
 function readBody(request) {
   const raw = request.body;
@@ -70,7 +74,11 @@ export default async function handler(request, response) {
   }
   const notes = rt.store.forOwner(who.userId);
   const id = typeof request.query?.id === 'string' ? request.query.id : null;
-  if (id !== null && !UUID.test(id)) return send(response, 404, { error: 'NOT_FOUND' });
+  response.setHeader('X-Resource-Id', id === null ? 'memo:collection' : 'memo:item');
+  if (id !== null && !UUID.test(id)) {
+    logDeny('bad_note_id');
+    return send(response, 404, { error: 'NOT_FOUND' });
+  }
   const fail = (error) => {
     console.error('notes store failed', error?.code ?? 'unknown');
     return send(response, 502, { error: 'NOTES_STORE_FAILED' });
@@ -99,23 +107,27 @@ export default async function handler(request, response) {
   if (request.method === 'GET') {
     const { data, error } = await notes.get(id);
     if (error) return fail(error);
+    if (!data) logDeny('not_owner_or_missing');
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'PUT') {
     const input = readBody(request);
     // 소유자 변경 시도는 거부합니다(본문의 owner_id는 자기 ID와 같을 때만 무시하고 넘어갑니다).
     if (input && input.owner_id !== undefined && input.owner_id !== who.userId) {
+      logDeny('owner_change');
       return send(response, 403, { error: 'OWNER_CHANGE_FORBIDDEN', message: '소유자는 바꿀 수 없습니다.' });
     }
     const fields = input && checkFields(input, { requireTitle: false });
     if (!fields || !Object.keys(fields).length) return send(response, 400, { error: 'INVALID_NOTE' });
     const { data, error } = await notes.update(id, fields);
     if (error) return fail(error);
+    if (!data) logDeny('not_owner_or_missing');
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'DELETE') {
     const { data, error } = await notes.remove(id);
     if (error) return fail(error);
+    if (!data?.length) logDeny('not_owner_or_missing');
     return data?.length ? send(response, 200, { id }) : send(response, 404, { error: 'NOT_FOUND' });
   }
   response.setHeader('Allow', 'GET, PUT, DELETE');
