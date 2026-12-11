@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { createLoginVerifier } from '../src/verify-login.mjs';
-import { createNotesStore } from '../src/notes-store.mjs';
+import { createNotesStore, contentHash } from '../src/notes-store.mjs';
 
 // 3단계: 로그인한 사용자의 가상 메모 CRUD 서버 함수입니다.
 // - 서버가 Authorization 토큰을 직접 검증합니다(src/verify-login.mjs).
@@ -31,6 +31,15 @@ function runtime() {
 
 const send = (response, status, body) => response.status(status).json(body);
 const logDeny = (reason) => console.warn(`notes denied: ${reason}`);
+// 10단계: 사본·감사 기록은 있으면 좋은 부가 동작이라, 실패해도 메모 요청 자체를 막지 않고 오류 코드만 로그에 남깁니다.
+const safely = async (label, work) => {
+  try {
+    const result = await work();
+    if (result?.error) console.error(`notes ${label} failed`, result.error.code ?? 'unknown');
+  } catch {
+    console.error(`notes ${label} failed`, 'exception');
+  }
+};
 
 function readBody(request) {
   const raw = request.body;
@@ -57,6 +66,78 @@ function checkFields(input, { requireTitle }) {
   return out;
 }
 
+// 10단계: 한 건 백업(POST /api/notes/backup)과 한 건 복원(POST /api/notes/restore). 둘 다 로그인한 사용자의 자기 메모만 다룹니다.
+// 복원은 만든 시점의 검증된 사본과 해시가 맞을 때만 그 메모 한 건을 되돌리고, 다른 메모와 감사 기록은 건드리지 않습니다.
+async function handleAction({ request, response, notes, who, action }) {
+  response.setHeader('X-Resource-Id', `memo:${action}`);
+  if (action !== 'backup' && action !== 'restore') return send(response, 404, { error: 'NOT_FOUND' });
+  if (request.method !== 'POST') {
+    response.setHeader('Allow', 'POST');
+    return send(response, 405, { error: 'METHOD_NOT_ALLOWED' });
+  }
+  const input = readBody(request) ?? {};
+  if (input.owner_id !== undefined && input.owner_id !== who.userId) {
+    logDeny('owner_change');
+    return send(response, 403, { error: 'OWNER_CHANGE_FORBIDDEN', message: '소유자는 바꿀 수 없습니다.' });
+  }
+  let target = input.id ?? input.noteId ?? input.note_id;
+  if (target === undefined && action === 'restore') {
+    // 대상을 안 적으면, 내 사본이 정확히 한 건일 때만 그 메모로 봅니다.
+    const { data, error } = await notes.listBackups();
+    if (!error && Array.isArray(data) && data.length === 1) target = data[0].note_id;
+  }
+  if (typeof target !== 'string' || !UUID.test(target)) return send(response, 400, { error: 'INVALID_NOTE_ID' });
+  target = target.toLowerCase();
+  const fail = (error) => {
+    console.error(`notes ${action} failed`, error?.code ?? 'unknown');
+    return send(response, 502, { error: 'NOTES_STORE_FAILED' });
+  };
+
+  if (action === 'backup') {
+    const { data, error } = await notes.get(target);
+    if (error) return fail(error);
+    if (!data) {
+      logDeny('not_owner_or_missing');
+      return send(response, 404, { error: 'NOT_FOUND' });
+    }
+    const saved = await notes.saveBackup({ id: target, title: data.title, body: data.body });
+    if (saved.error) return fail(saved.error);
+    const hash = contentHash({ id: target, owner_id: who.userId, title: data.title, body: data.body });
+    await safely('audit', () => notes.record('backup_taken', target, { content_sha256: hash }));
+    return send(response, 200, { backed_up: true, id: target, owner_id: who.userId, content_sha256: hash });
+  }
+
+  const result = await notes.restore(target);
+  if (result.error) {
+    if (result.error.code === '23505') {
+      logDeny('restore_id_in_use');
+      await safely('audit', () => notes.record('restore_refused', target, { reason: 'id_in_use' }));
+      return send(response, 409, { error: 'NOTE_ID_IN_USE' });
+    }
+    return fail(result.error);
+  }
+  if (result.status === 'no_backup') {
+    logDeny('restore_no_backup');
+    await safely('audit', () => notes.record('restore_refused', target, { reason: 'no_backup' }));
+    return send(response, 404, { error: 'NO_BACKUP' });
+  }
+  if (result.status === 'backup_corrupt') {
+    logDeny('restore_backup_corrupt');
+    await safely('audit', () => notes.record('restore_refused', target, { reason: 'backup_corrupt' }));
+    return send(response, 409, { error: 'BACKUP_CORRUPT' });
+  }
+  await safely('audit', () => notes.record('restore_applied', target, {
+    status: result.status, before_sha256: result.before_sha256 ?? null, after_sha256: result.content_sha256 }));
+  return send(response, 200, {
+    restored: result.status === 'restored',
+    changed: result.status === 'restored',
+    id: result.id,
+    owner_id: result.owner_id,
+    content_sha256: result.content_sha256,
+    backup_taken_at: result.taken_at,
+  });
+}
+
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -73,6 +154,8 @@ export default async function handler(request, response) {
     return send(response, 401, { error: 'UNAUTHENTICATED', message: '로그인이 필요합니다.' });
   }
   const notes = rt.store.forOwner(who.userId);
+  const action = typeof request.query?.action === 'string' ? request.query.action : null;
+  if (action !== null) return handleAction({ request, response, notes, who, action });
   const id = typeof request.query?.id === 'string' ? request.query.id : null;
   response.setHeader('X-Resource-Id', id === null ? 'memo:collection' : 'memo:item');
   if (id !== null && !UUID.test(id)) {
@@ -98,7 +181,12 @@ export default async function handler(request, response) {
       const noteId = input.id !== undefined ? String(input.id).toLowerCase() : randomUUID();
       const { error } = await notes.create({ id: noteId, title: fields.title, body: fields.body ?? '' });
       if (error?.code === '23505') return send(response, 409, { error: 'NOTE_EXISTS' });
-      return error ? fail(error) : send(response, 201, { id: noteId });
+      if (error) return fail(error);
+      // 10단계: 만든 시점의 내용을 검증된 사본으로 남깁니다. 이 사본이 복원의 기준입니다.
+      await safely('backup', () => notes.saveBackup({ id: noteId, title: fields.title, body: fields.body ?? '' }));
+      await safely('audit', () => notes.record('note_created', noteId, {
+        content_sha256: contentHash({ id: noteId, owner_id: who.userId, title: fields.title, body: fields.body ?? '' }) }));
+      return send(response, 201, { id: noteId });
     }
     response.setHeader('Allow', 'GET, POST');
     return send(response, 405, { error: 'METHOD_NOT_ALLOWED' });
@@ -122,12 +210,17 @@ export default async function handler(request, response) {
     const { data, error } = await notes.update(id, fields);
     if (error) return fail(error);
     if (!data) logDeny('not_owner_or_missing');
+    if (data) {
+      await safely('audit', () => notes.record('note_updated', id, {
+        content_sha256: contentHash({ id, owner_id: who.userId, title: data.title, body: data.body }) }));
+    }
     return data ? send(response, 200, data) : send(response, 404, { error: 'NOT_FOUND' });
   }
   if (request.method === 'DELETE') {
     const { data, error } = await notes.remove(id);
     if (error) return fail(error);
     if (!data?.length) logDeny('not_owner_or_missing');
+    if (data?.length) await safely('audit', () => notes.record('note_deleted', id));
     return data?.length ? send(response, 200, { id }) : send(response, 404, { error: 'NOT_FOUND' });
   }
   response.setHeader('Allow', 'GET, PUT, DELETE');
