@@ -2,36 +2,29 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 8단계 「자료마다 갈 수 있는 구역을 나눕니다」
+## 현재 단계: 9단계 「도플갱어를 찾고 권한을 거둡니다」
 
-`aleph.config.json`의 `step`은 8입니다. 6단계 `device_registered`, 7단계 `step_up_required`는 그대로 두고 `resource_zones` 규칙을 더했습니다. `RULE_IDS`에는 구현한 세 규칙만 있습니다.
+`aleph.config.json`의 `step`은 9입니다. 판정기(`src/decider.mjs`)의 규칙 `device_registered`·`step_up_required`·`resource_zones`와 응답 형식은 그대로 두고, 탐지 함수 `src/detect.mjs`에 규칙 `burst_read`를 구현했습니다.
 
-### 8단계 자원 구역 (`src/decider.mjs`의 `RESOURCE_ZONES`)
+### 9단계 탐지 규칙 `burst_read` (`src/detect.mjs`)
 
-| 구역 | 자원 ID | 경로 모양 | 판정기 결과 |
-|---|---|---|---|
-| 메모 | `memo:item`(한 건), `memo:collection`(전체 목록) | `/notes/:id` | GET·PUT·DELETE 허용. 전체 목록(`/notes`, POST 포함)은 거부 |
-| 반 공지 | `notice:class` | `/notices`, `/notices/:id` | GET만 허용. POST·PUT·PATCH·DELETE는 누구에게나 거부 |
-| 강사 자료 | `instructor:material` | (없음) | 모두 거부 |
+- 입력: `docs/DETECT_EVENTS.md`의 사건 `{at, method, identity:{sub}}`에서 이 세 값만 읽습니다. 네트워크·기기·지역 값은 읽거나 만들어 쓰지 않고, 메모 내용·토큰·실명은 저장하거나 출력하지 않습니다. 조회(`GET`)가 아니거나 값이 이상한 사건은 건너뜁니다. 배열이 아니면 `invalid_detection_events` 오류입니다.
+- 판단: 같은 `identity.sub`의 `GET` 사건이 어느 10분 구간에서든 **120건을 넘으면**(121건부터) 의심입니다. 정확히 120건은 의심이 아닙니다. 사용자별로 따로 세고(다른 사용자의 사건을 합치지 않음), 구간 계산은 `at` 시각만 씁니다. 첫 사건과 마지막 사건이 10분(600초) 이하로 떨어져 있으면 같은 구간으로 봅니다. 사건 순서가 뒤섞여 있어도 시각으로 정렬해 셉니다.
+- 결과: 의심이면 `{action:'propose_revocation', reasonCode:'burst_read', subject:<그 sub>}` 세 키만 돌려줍니다(의심 사용자가 여럿이면 구간 최대 건수가 큰 사용자 하나). 아니면 `{action:'observe'}`입니다.
+- **제안만 합니다.** 회수 API를 만들지 않았고 기기 권한도 바꾸지 않습니다. 실제 접속 회수는 반 엔진이 사건을 전달하고 집행하는 경로가 연결·시험돼야 하며, 이 저장소에서는 **미연결·미실행**입니다.
 
-- 서비스와 경로 모양을 함께 봅니다. 알 수 없는 경로, 쿼리가 있는 메모 요청, 끝 슬래시·`//`·점 경로·인코딩 문자(`%`)·너무 깊은 경로, `route`가 `메서드 + 모양`과 다른 요청은 거부합니다(`route_not_allowed`). 허용하지 않는 메서드는 `method_not_allowed`, 공지 쓰기·강사 자료는 `resource_forbidden`입니다.
-- `/notes/export`처럼 :id 자리에 오는 기능 이름(export, list, all, search …)은 자료 ID로 보지 않고 거부합니다. 자료 ID 형식은 UUID로 좁히지 않습니다(심판의 가상 요청이 UUID가 아닐 수 있습니다).
-- 쿼리 내용으로 기능을 고르지 않습니다. `request.role`·`identity`·`device`는 읽지 않습니다. 강사의 공지 수정은 판정기가 아니라 서버의 관리 경로에서 다뤄야 하며, 이 저장소에는 아직 그 경로가 없습니다(미구현).
-- **메모 주인 비교는 판정기가 아니라 `api/notes.js`가 합니다.** 검증된 토큰의 사용자 ID와 DB의 `owner_id`를 대조하고, 남의 메모는 404로 답합니다. 응답 헤더 `X-Resource-Id`로 `memo:collection`/`memo:item`을 구분하고, 거부 이유 코드(`not_owner_or_missing`, `owner_change`, `bad_note_id`)만 서버 로그에 남깁니다. 요청 본문의 `role`은 읽지 않습니다.
-- `aleph.config.json`의 `allowedRoutes`는 판정기가 허용하는 메모 경로 `GET/PUT/DELETE /api/notes/:id` 세 개입니다. 이 목록에 없는 `/api/notes`(목록·생성)는 판정기가 거부하는 경로입니다. 화면은 지금 이 경로를 계속 쓰는데, 판정기는 아직 이 서버 함수 앞에 연결돼 있지 않습니다(미연결).
-- 반 공지 경로(`/notices`)는 판정기에서만 허용 모양으로 정의했고, 이 저장소의 서버 함수는 아직 공지 API가 없습니다.
+### 9단계 확인 순서
 
-### 8단계 확인 순서
+1. `npm install`, `npm run detect:test` → 6건(정상 30건, 10분 120건, 121건, 200건, 서로 다른 사용자 각 100건, 10분 밖으로 흩어진 200건) 모두 통과.
+2. `npm run decider:test`도 그대로 4건 통과해야 합니다(판정기 변경 없음).
+3. 위 명령은 가상 사건 연습이며 실제 접속 회수나 심판 판정이 아닙니다. 실행하지 않았다면 미실행입니다.
 
-1. `npm install`, `npm run decider:test` → 4건 통과.
-2. 가상 요청 직접 시험: 내 메모 읽기(허용), 메모 전체 목록(거부), 공지 쓰기(거부), 강사 자료(거부), `/notes/export`(거부).
-3. 배포한 API에서 로그인 없이 `/api/notes/<UUID>`는 401, 다른 계정의 메모 ID는 404여야 합니다(4단계 A·B 계정 절차).
-4. 위 명령은 가상 요청 연습이며 심판 판정이 아닙니다. 실행하지 않은 점검은 미실행입니다.
+### 8단계 이하 규칙 (유지)
 
-### 7단계 이하 규칙 (유지)
-
-- 7단계 `step_up_required`: 엔진이 검증한 가상 접속 신호가 둘 이상 겹치면 추가 확인(`step_up`). 지역 하나만으로는 막지 않고, 재확인한 요청은 허용합니다. 실제 재로그인 차단은 미실행.
+- 8단계 `resource_zones`: 메모 `/notes/:id`만 허용, 목록·공지 쓰기·강사 자료 거부(자세한 표는 `src/decider.mjs`의 `RESOURCE_ZONES`). 메모 주인 비교는 `api/notes.js`.
+- 7단계 `step_up_required`: 검증된 가상 접속 신호가 둘 이상 겹치면 추가 확인. 실제 재로그인 차단은 미실행.
 - 6단계 `device_registered`: `deviceRegistered`가 `true`일 때만 통과.
+- `aleph.config.json`의 `allowedRoutes`: `GET/PUT/DELETE /api/notes/:id`.
 
 ### 5단계까지의 기능 (그대로 유지)
 
