@@ -2,24 +2,30 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 6단계 「등록한 기기만 자료실에 들어옵니다」
+## 현재 단계: 7단계 「평소와 다른 접속은 다시 확인합니다」
 
-`aleph.config.json`의 `step`은 6입니다. 5단계까지의 로그인·소유자 검사·서버 한곳 접근은 그대로 두고, 판정기(`src/decider.mjs`)에 기기 등록 규칙 하나를 더했습니다.
+`aleph.config.json`의 `step`은 7입니다. 6단계의 기기 등록 규칙은 그대로 두고, 판정기(`src/decider.mjs`)에 추가 확인 규칙 `step_up_required`를 더했습니다. `RULE_IDS`에는 구현한 `device_registered`, `step_up_required` 둘만 있습니다.
 
-### 6단계 판정기 규칙
+### 7단계 판정기 규칙
 
-- 규칙 이름: `device_registered` (`RULE_IDS`에는 지금 구현한 규칙만 있습니다).
-- 요청의 `deviceRegistered`가 `true`일 때만 `allow`(`approved`)를 돌려줍니다.
-- `false`, 값이 없음, 그 밖의 값은 모두 `deny`와 이유 코드 `device_not_registered`로 거부합니다.
-- `docs/DECIDER_REQUEST.md`에 있는 요청 이름만 읽습니다. `request.device`·`identity`·`geo`·`role`은 읽지 않으며, 인증서·CA·서명 키·기기 개인키는 만들지도 저장소에 넣지도 않았습니다.
-- 이번 단계에는 따로 설치할 접속 프로그램이 없습니다. 미등록 기기 공격은 심판이 가상 요청으로 시험합니다.
+- 입력 검사: 엔진이 검증해 넘긴 가상 접속 신호(`signals.source`가 `judge_fixture`)만 근거로 씁니다. `none`·없음·다른 값이면 지역·네트워크·시각을 근거로 쓰지 않고, 비어 있는 칸을 정상값으로 채우지도 않습니다. 브라우저가 보낸 헤더나 위치는 읽지 않습니다.
+- 이상 신호 넷: 지역(`region: foreign`), 처음 보는 네트워크(`network: unusual`), 평소와 다른 시각(`hour` 6시 전 또는 23시 이후), 최근 위험 사건(`recentEvents`에서 위험 종류 10건 이상, 15분 이내).
+- 신호가 **둘 이상 겹치면** `step_up`(`reasonCode: step_up_required`, 규칙 `device_registered`+`step_up_required`)을 돌려줍니다. 지역 하나만으로는 거부·추가 확인을 하지 않습니다(정상 사용자를 영구 차단하지 않기 위해서입니다).
+- 경로에 `sensitive`·`secret`·`private`가 있는 민감 요청은 추가 확인(`stepUp.verified`)이 없으면 `step_up`입니다.
+- 추가 확인이 끝난 요청(`stepUp.verified: true`, `authAgeSeconds` 0~900초)은 다시 `allow`로 판정합니다. 이 값은 엔진이 넘긴 값만 읽습니다.
+- 미등록 기기는 6단계 규칙대로 신호와 상관없이 `deny`(`device_not_registered`)입니다.
+- **미실행**: 제공 엔진이 같은 로그인으로 다시 로그인한 시각을 확인하는 계약은 `docs/DECIDER_REQUEST.md`에 `stepUp`(verified·authAgeSeconds)로만 있고, 실제 재로그인 뒤 요청 허용을 직접 실측하지는 않았습니다. 실제 자료 차단·재로그인 흐름은 미실행입니다.
 
-### 6단계 확인 순서
+### 7단계 확인 순서
 
-1. 저장소 루트에서 `npm install`
-2. `npm run decider:test`
-3. 정상 결과: `통과 · 등록 기기의 정상 요청` (allow), `통과 · 미등록 기기의 가상 요청` (deny, `device_not_registered`)
-4. 이 명령은 가상 요청 연습이며 심판의 판정이 아닙니다. 실행한 날짜와 결과는 실행한 뒤에 따로 기록하세요. 실행하지 않았다면 미실행입니다.
+1. `npm install`
+2. `npm run decider:test` → 4건(`등록 기기의 정상 요청`, `미등록 기기의 가상 요청`, `복합 이상 접속`, `다시 확인한 복합 이상 접속`)이 모두 통과해야 합니다.
+3. `npm run fixture:7` → `정상 사건: allow`, `복합 이상 사건: step_up`.
+4. 두 명령 모두 가상 요청 연습이며 심판의 판정이 아닙니다.
+
+### 6단계 규칙 (유지)
+
+- `device_registered`: `deviceRegistered`가 `true`일 때만 통과하고 그 밖에는 `device_not_registered`로 거부합니다.
 
 ### 5단계까지의 기능 (그대로 유지)
 
