@@ -48,7 +48,7 @@ export function createNotesStore(db) {
           if (readError) return { error: readError };
           if (!copy) return { status: 'no_backup' };
           const expected = contentHash({ id: copy.note_id, owner_id: copy.owner_id, title: copy.title, body: copy.body });
-          if (expected !== copy.content_sha256 || copy.owner_id !== ownerId) return { status: 'backup_corrupt' };
+          if (copy.note_id !== id || expected !== copy.content_sha256 || copy.owner_id !== ownerId) return { status: 'backup_corrupt' };
 
           const { data: current, error: currentError } = await table().select(COLUMNS)
             .eq('id', id).eq('owner_id', ownerId).maybeSingle();
@@ -65,8 +65,15 @@ export function createNotesStore(db) {
             const { error } = await table().insert({ id, owner_id: ownerId, title: copy.title, body: copy.body });
             if (error) return { error }; // 23505: 같은 ID 를 다른 사람이 쓰고 있으면 덮어쓰지 않습니다.
           }
-          return { status: 'restored', id, owner_id: ownerId, content_sha256: copy.content_sha256, taken_at: copy.taken_at,
-            before_sha256: before };
+          // 되돌린 뒤 메모를 다시 읽어 ID·소유자·내용 해시를 사본과 대조합니다. 하나라도 다르면 복원에 성공했다고 하지 않습니다.
+          const { data: after, error: afterError } = await table().select(COLUMNS).eq('id', id).eq('owner_id', ownerId).maybeSingle();
+          if (afterError) return { error: afterError };
+          const afterHash = after ? contentHash({ id: after.id, owner_id: ownerId, title: after.title, body: after.body }) : null;
+          if (!after || after.id !== copy.note_id || afterHash !== copy.content_sha256) {
+            return { status: 'restore_mismatch', id, after_sha256: afterHash };
+          }
+          return { status: 'restored', id: after.id, owner_id: ownerId, content_sha256: afterHash, taken_at: copy.taken_at,
+            before_sha256: before, verified: { id: true, owner_id: true, content_sha256: true } };
         },
       });
     },
