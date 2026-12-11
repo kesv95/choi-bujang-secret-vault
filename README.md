@@ -2,30 +2,36 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 7단계 「평소와 다른 접속은 다시 확인합니다」
+## 현재 단계: 8단계 「자료마다 갈 수 있는 구역을 나눕니다」
 
-`aleph.config.json`의 `step`은 7입니다. 6단계의 기기 등록 규칙은 그대로 두고, 판정기(`src/decider.mjs`)에 추가 확인 규칙 `step_up_required`를 더했습니다. `RULE_IDS`에는 구현한 `device_registered`, `step_up_required` 둘만 있습니다.
+`aleph.config.json`의 `step`은 8입니다. 6단계 `device_registered`, 7단계 `step_up_required`는 그대로 두고 `resource_zones` 규칙을 더했습니다. `RULE_IDS`에는 구현한 세 규칙만 있습니다.
 
-### 7단계 판정기 규칙
+### 8단계 자원 구역 (`src/decider.mjs`의 `RESOURCE_ZONES`)
 
-- 입력 검사: 엔진이 검증해 넘긴 가상 접속 신호(`signals.source`가 `judge_fixture`)만 근거로 씁니다. `none`·없음·다른 값이면 지역·네트워크·시각을 근거로 쓰지 않고, 비어 있는 칸을 정상값으로 채우지도 않습니다. 브라우저가 보낸 헤더나 위치는 읽지 않습니다.
-- 이상 신호 넷: 지역(`region: foreign`), 처음 보는 네트워크(`network: unusual`), 평소와 다른 시각(`hour` 6시 전 또는 23시 이후), 최근 위험 사건(`recentEvents`에서 위험 종류 10건 이상, 15분 이내).
-- 신호가 **둘 이상 겹치면** `step_up`(`reasonCode: step_up_required`, 규칙 `device_registered`+`step_up_required`)을 돌려줍니다. 지역 하나만으로는 거부·추가 확인을 하지 않습니다(정상 사용자를 영구 차단하지 않기 위해서입니다).
-- 경로에 `sensitive`·`secret`·`private`가 있는 민감 요청은 추가 확인(`stepUp.verified`)이 없으면 `step_up`입니다.
-- 추가 확인이 끝난 요청(`stepUp.verified: true`, `authAgeSeconds` 0~900초)은 다시 `allow`로 판정합니다. 이 값은 엔진이 넘긴 값만 읽습니다.
-- 미등록 기기는 6단계 규칙대로 신호와 상관없이 `deny`(`device_not_registered`)입니다.
-- **미실행**: 제공 엔진이 같은 로그인으로 다시 로그인한 시각을 확인하는 계약은 `docs/DECIDER_REQUEST.md`에 `stepUp`(verified·authAgeSeconds)로만 있고, 실제 재로그인 뒤 요청 허용을 직접 실측하지는 않았습니다. 실제 자료 차단·재로그인 흐름은 미실행입니다.
+| 구역 | 자원 ID | 경로 모양 | 판정기 결과 |
+|---|---|---|---|
+| 메모 | `memo:item`(한 건), `memo:collection`(전체 목록) | `/notes/:id` | GET·PUT·DELETE 허용. 전체 목록(`/notes`, POST 포함)은 거부 |
+| 반 공지 | `notice:class` | `/notices`, `/notices/:id` | GET만 허용. POST·PUT·PATCH·DELETE는 누구에게나 거부 |
+| 강사 자료 | `instructor:material` | (없음) | 모두 거부 |
 
-### 7단계 확인 순서
+- 서비스와 경로 모양을 함께 봅니다. 알 수 없는 경로, 쿼리가 있는 메모 요청, 끝 슬래시·`//`·점 경로·인코딩 문자(`%`)·너무 깊은 경로, `route`가 `메서드 + 모양`과 다른 요청은 거부합니다(`route_not_allowed`). 허용하지 않는 메서드는 `method_not_allowed`, 공지 쓰기·강사 자료는 `resource_forbidden`입니다.
+- `/notes/export`처럼 :id 자리에 오는 기능 이름(export, list, all, search …)은 자료 ID로 보지 않고 거부합니다. 자료 ID 형식은 UUID로 좁히지 않습니다(심판의 가상 요청이 UUID가 아닐 수 있습니다).
+- 쿼리 내용으로 기능을 고르지 않습니다. `request.role`·`identity`·`device`는 읽지 않습니다. 강사의 공지 수정은 판정기가 아니라 서버의 관리 경로에서 다뤄야 하며, 이 저장소에는 아직 그 경로가 없습니다(미구현).
+- **메모 주인 비교는 판정기가 아니라 `api/notes.js`가 합니다.** 검증된 토큰의 사용자 ID와 DB의 `owner_id`를 대조하고, 남의 메모는 404로 답합니다. 응답 헤더 `X-Resource-Id`로 `memo:collection`/`memo:item`을 구분하고, 거부 이유 코드(`not_owner_or_missing`, `owner_change`, `bad_note_id`)만 서버 로그에 남깁니다. 요청 본문의 `role`은 읽지 않습니다.
+- `aleph.config.json`의 `allowedRoutes`는 판정기가 허용하는 메모 경로 `GET/PUT/DELETE /api/notes/:id` 세 개입니다. 이 목록에 없는 `/api/notes`(목록·생성)는 판정기가 거부하는 경로입니다. 화면은 지금 이 경로를 계속 쓰는데, 판정기는 아직 이 서버 함수 앞에 연결돼 있지 않습니다(미연결).
+- 반 공지 경로(`/notices`)는 판정기에서만 허용 모양으로 정의했고, 이 저장소의 서버 함수는 아직 공지 API가 없습니다.
 
-1. `npm install`
-2. `npm run decider:test` → 4건(`등록 기기의 정상 요청`, `미등록 기기의 가상 요청`, `복합 이상 접속`, `다시 확인한 복합 이상 접속`)이 모두 통과해야 합니다.
-3. `npm run fixture:7` → `정상 사건: allow`, `복합 이상 사건: step_up`.
-4. 두 명령 모두 가상 요청 연습이며 심판의 판정이 아닙니다.
+### 8단계 확인 순서
 
-### 6단계 규칙 (유지)
+1. `npm install`, `npm run decider:test` → 4건 통과.
+2. 가상 요청 직접 시험: 내 메모 읽기(허용), 메모 전체 목록(거부), 공지 쓰기(거부), 강사 자료(거부), `/notes/export`(거부).
+3. 배포한 API에서 로그인 없이 `/api/notes/<UUID>`는 401, 다른 계정의 메모 ID는 404여야 합니다(4단계 A·B 계정 절차).
+4. 위 명령은 가상 요청 연습이며 심판 판정이 아닙니다. 실행하지 않은 점검은 미실행입니다.
 
-- `device_registered`: `deviceRegistered`가 `true`일 때만 통과하고 그 밖에는 `device_not_registered`로 거부합니다.
+### 7단계 이하 규칙 (유지)
+
+- 7단계 `step_up_required`: 엔진이 검증한 가상 접속 신호가 둘 이상 겹치면 추가 확인(`step_up`). 지역 하나만으로는 막지 않고, 재확인한 요청은 허용합니다. 실제 재로그인 차단은 미실행.
+- 6단계 `device_registered`: `deviceRegistered`가 `true`일 때만 통과.
 
 ### 5단계까지의 기능 (그대로 유지)
 
