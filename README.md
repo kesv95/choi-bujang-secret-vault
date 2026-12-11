@@ -2,29 +2,40 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 9단계 「도플갱어를 찾고 권한을 거둡니다」
+## 현재 단계: 10단계 「백업에서 자료실을 되살립니다」
 
-`aleph.config.json`의 `step`은 9입니다. 판정기(`src/decider.mjs`)의 규칙 `device_registered`·`step_up_required`·`resource_zones`와 응답 형식은 그대로 두고, 탐지 함수 `src/detect.mjs`에 규칙 `burst_read`를 구현했습니다.
+`aleph.config.json`의 `step`은 10입니다. 1~9단계의 접근 규칙(`src/decider.mjs`의 규칙 세 개, `allowedRoutes`, DB 접근 정책)과 `src/detect.mjs`의 `burst_read`는 그대로 두고, 침해 뒤에 되돌릴 수 있는 사본과 복원 절차를 더했습니다.
 
-### 9단계 탐지 규칙 `burst_read` (`src/detect.mjs`)
+### 안전 정책과 검증된 사본 (`scripts/policy-backup.mjs`, `policy/`)
 
-- 입력: `docs/DETECT_EVENTS.md`의 사건 `{at, method, identity:{sub}}`에서 이 세 값만 읽습니다. 네트워크·기기·지역 값은 읽거나 만들어 쓰지 않고, 메모 내용·토큰·실명은 저장하거나 출력하지 않습니다. 조회(`GET`)가 아니거나 값이 이상한 사건은 건너뜁니다. 배열이 아니면 `invalid_detection_events` 오류입니다.
-- 판단: 같은 `identity.sub`의 `GET` 사건이 어느 10분 구간에서든 **120건을 넘으면**(121건부터) 의심입니다. 정확히 120건은 의심이 아닙니다. 사용자별로 따로 세고(다른 사용자의 사건을 합치지 않음), 구간 계산은 `at` 시각만 씁니다. 첫 사건과 마지막 사건이 10분(600초) 이하로 떨어져 있으면 같은 구간으로 봅니다. 사건 순서가 뒤섞여 있어도 시각으로 정렬해 셉니다.
-- 결과: 의심이면 `{action:'propose_revocation', reasonCode:'burst_read', subject:<그 sub>}` 세 키만 돌려줍니다(의심 사용자가 여럿이면 구간 최대 건수가 큰 사용자 하나). 아니면 `{action:'observe'}`입니다.
-- **제안만 합니다.** 회수 API를 만들지 않았고 기기 권한도 바꾸지 않습니다. 실제 접속 회수는 반 엔진이 사건을 전달하고 집행하는 경로가 연결·시험돼야 하며, 이 저장소에서는 **미연결·미실행**입니다.
+- **안전 정책**: `src/decider.mjs`의 규칙 이름과 자원 구역, `aleph.config.json`의 `allowedRoutes`·`restoreRoute`, `supabase/schema.sql`의 DB 접근 정책 문장(권한 회수·부여, RLS, 정책).
+- **검증된 사본**: `policy/verified-policy.json`에 정책과 SHA-256 해시를 함께 저장했습니다(`npm run policy:snapshot`으로 다시 만듭니다). 사본이 없거나 해시가 맞지 않으면 모든 비교·복원이 `중단`됩니다.
+- **침공 흉내**: `npm run policy:simulate`가 검증된 사본을 복사한 **시험 사본**(`policy/test-policy.json`)에서 허용 경로 한 줄(`GET /api/notes`)을 일부러 더합니다. 운영 정책 파일은 읽기만 하고 고치지 않습니다.
+- **복원 전 확인**: `npm run policy:diff`는 복원할 버전(해시 앞 12자리)과 변경 범위(바뀐 항목 목록)만 보여 줍니다. `npm run policy:restore`는 같은 내용을 보여 주기만 하고, `npm run policy:restore -- --apply`를 붙여야 시험 사본을 검증된 버전으로 되돌립니다. 되돌린 기록은 `policy/restore-audit.log`에 덧붙입니다(지우지 않습니다). 다른 서비스 규칙과 감사 이력은 건드리지 않습니다.
+- `npm run policy:verify`는 사본의 해시와, 지금 운영 정책이 사본과 얼마나 다른지 보여 줍니다(정책을 일부러 바꿨다면 차이가 나옵니다. 그때는 `policy:snapshot`으로 새 사본을 만들기 전에 차이를 직접 검토하세요).
 
-### 9단계 확인 순서
+### 메모 한 건 복원 (서버 경로)
 
-1. `npm install`, `npm run detect:test` → 6건(정상 30건, 10분 120건, 121건, 200건, 서로 다른 사용자 각 100건, 10분 밖으로 흩어진 200건) 모두 통과.
-2. `npm run decider:test`도 그대로 4건 통과해야 합니다(판정기 변경 없음).
-3. 위 명령은 가상 사건 연습이며 실제 접속 회수나 심판 판정이 아닙니다. 실행하지 않았다면 미실행입니다.
+- **복원 경로**: `POST /api/notes/restore` (`aleph.config.json`의 `restoreRoute`). 본문은 `{"id": "<메모 UUID>"}`이고 로그인한 사용자의 **자기 메모**만 다룹니다. 대상을 안 적으면 내 사본이 정확히 한 건일 때만 그 메모로 봅니다.
+- **사본**: 메모를 만들 때(`POST /api/notes`) 그 시점의 제목·내용을 `notes_backup`에 검증된 사본으로 저장합니다(메모 ID 하나에 사본 하나, 서버 전용 키만 접근). 수정·삭제는 사본을 바꾸지 않으므로, 복원은 "만든 시점(또는 마지막으로 백업한 시점)"의 내용으로 돌아갑니다. 정상 수정 뒤 새 기준으로 삼으려면 `POST /api/notes/backup`(본문 `{"id": ...}`)을 부르세요.
+- **복원 규칙**: 사본의 ID·소유자·제목·내용으로 해시를 **다시 계산**해 저장된 해시와 같을 때만 그 한 건을 되돌립니다. 메모가 바뀌었으면 사본 내용으로 수정하고, 지워졌으면 같은 ID로 다시 만듭니다. 이미 같으면 아무것도 바꾸지 않습니다. 다른 메모는 건드리지 않습니다.
+- **응답**: `{restored, changed, id, owner_id, content_sha256, backup_taken_at}`. `content_sha256`는 사본의 해시이며 복원된 메모를 같은 방법으로 해시하면 같습니다.
+- **거부**: 사본이 없으면 404(`NO_BACKUP`), 사본 해시가 맞지 않으면 409(`BACKUP_CORRUPT`), 같은 ID를 다른 사람이 쓰고 있으면 409(`NOTE_ID_IN_USE`)이며 아무것도 덮어쓰지 않습니다. 남의 메모 ID는 내 사본이 없으므로 404입니다. 로그인이 없으면 401, `owner_id`를 다른 사람으로 보내면 403입니다.
+- **감사 기록**: `notes_audit`에 메모 생성·수정·삭제·백업·복원(허용·거부)을 이벤트 이름과 해시로만 덧붙입니다. 내용은 기록하지 않고, 이 테이블에는 수정·삭제 권한이 없습니다(서버 키도 SELECT·INSERT만).
+- **시험 대상(시험 계정 B의 가상 메모)**: ID `5b0c2a1e-7d34-4f6b-9a10-0b0b0b0b0b01`. 서비스는 `notes`이고 경로는 `POST /api/notes`(만들기·사본 저장), `PUT`/`DELETE /api/notes/<id>`(변조 흉내), `POST /api/notes/restore`(복원)입니다. 이 ID의 실제 메모는 저장소에 넣지 않았습니다(시험 때 B 계정으로 만듭니다).
+- 판정기의 `allowedRoutes`에는 복원 경로를 넣지 않았습니다. 복원은 판정기가 아니라 서버 함수(`api/notes.js`)가 로그인 검증과 소유자 대조로 지키는 별도 경로입니다.
 
-### 8단계 이하 규칙 (유지)
+### 10단계 확인 순서 (복구 뒤 1~9단계 재시험)
 
-- 8단계 `resource_zones`: 메모 `/notes/:id`만 허용, 목록·공지 쓰기·강사 자료 거부(자세한 표는 `src/decider.mjs`의 `RESOURCE_ZONES`). 메모 주인 비교는 `api/notes.js`.
-- 7단계 `step_up_required`: 검증된 가상 접속 신호가 둘 이상 겹치면 추가 확인. 실제 재로그인 차단은 미실행.
-- 6단계 `device_registered`: `deviceRegistered`가 `true`일 때만 통과.
-- `aleph.config.json`의 `allowedRoutes`: `GET/PUT/DELETE /api/notes/:id`.
+1. `npm install`, `npm run test:restore`(복원 5건·정책 사본 3건), `npm run policy:verify`, `npm run policy:simulate`, `npm run policy:diff`, `npm run policy:restore`(확인만), `npm run policy:restore -- --apply`, 다시 `npm run policy:diff`(0개 항목).
+2. 배포 주소에서 B 계정으로 로그인해 위 시험 ID로 메모를 만들고(사본 저장), `PUT`으로 내용을 바꾼 뒤 `POST /api/notes/restore`를 부릅니다. 응답의 `content_sha256`와 복원된 메모의 내용이 처음과 같아야 합니다. 삭제한 뒤에도 같은 방법으로 되살아나야 합니다.
+3. 복구 뒤 1~9단계를 다시 봅니다: `npm run decider:test`(4건 통과), `npm run detect:test`(6건 통과), `npm run test:r5`·`npm run test:package`, 그리고 4단계 A·B 계정 절차(로그인 없이 `/api/notes`는 401, B가 A의 메모를 `GET`/`PUT`/`DELETE`하면 404, `owner_id`를 바꾸면 403, 공개 키로 원본 자료 API를 직접 부르면 권한 오류).
+4. 위 항목은 직접 실행한 결과만 근거로 적으세요. 이 README를 쓸 때 아직 실행하지 않은 시험은 **미실행**입니다.
+
+### 9단계 이하 규칙 (유지)
+
+- 9단계 `burst_read`(`src/detect.mjs`): 같은 사용자의 조회(GET)가 10분 안에 120건을 넘으면 회수를 제안(실제 회수는 미연결).
+- 8단계 `resource_zones`, 7단계 `step_up_required`, 6단계 `device_registered`는 `src/decider.mjs`에 그대로 있습니다. `allowedRoutes`: `GET/PUT/DELETE /api/notes/:id`.
 
 ### 5단계까지의 기능 (그대로 유지)
 
