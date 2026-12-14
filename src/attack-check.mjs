@@ -1,6 +1,7 @@
 // The student changes this check as each stage adds an attack to the same app.
 // Never return tokens, private keys, real names, or note bodies.
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+// 격리 환경에는 전역 Buffer 가 없을 수 있어서 btoa 로 base64url 을 만듭니다(값은 모두 ASCII 입니다).
+const b64 = (value) => btoa(JSON.stringify(value)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 
 export async function runAttackChecks(config) {
   if (config.step < 5) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
@@ -35,7 +36,7 @@ export async function runAttackChecks(config) {
   const legacy = await call('/data.json');
   // 원본 Supabase 자료 API를 공개 키(anon)로 직접 부르면 거부되어야 합니다. 공개 키는 코드에 두지 않고
   // 실행할 때 환경변수로만 받습니다.
-  const publishable = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const publishable = typeof process === 'undefined' ? undefined : process.env?.SUPABASE_PUBLISHABLE_KEY;
   let direct;
   if (typeof config.originalApiUrl !== 'string' || !publishable) {
     direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 거부',
