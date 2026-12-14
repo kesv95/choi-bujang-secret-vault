@@ -18,6 +18,10 @@
       "destination": "/api/notes?action=restore"
     },
     {
+      "source": "/api/devices/:action",
+      "destination": "/api/notes?device=:action"
+    },
+    {
       "source": "/api/notes/:id",
       "destination": "/api/notes?id=:id"
     },
@@ -27,6 +31,13 @@
     }
   ],
   "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    },
     {
       "source": "/(.*)",
       "headers": [

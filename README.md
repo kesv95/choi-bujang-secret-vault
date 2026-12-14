@@ -2,9 +2,47 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 10단계 「백업에서 자료실을 되살립니다」
+## 현재 단계: 11단계 「나만의 접속 앱을 완성합니다」
 
-`aleph.config.json`의 `step`은 10입니다. 1~9단계의 접근 규칙(`src/decider.mjs`의 규칙 세 개, `allowedRoutes`, DB 접근 정책)과 `src/detect.mjs`의 `burst_read`는 그대로 두고, 침해 뒤에 되돌릴 수 있는 사본과 복원 절차를 더했습니다.
+`aleph.config.json`의 `step`은 11입니다. 1~10단계의 접근 규칙(`src/decider.mjs`, `allowedRoutes`, DB 접근 정책, 복원 경로)은 그대로 두고, 자료실 화면을 설치형 웹앱으로 다듬고 **서버가 승인한 기기에서만 자료실이 열리게** 했습니다. 따로 설치하는 접속 프로그램은 만들지 않았습니다.
+
+### 무엇을 더했나
+
+- **설치형 웹앱 설정**: `public/manifest.webmanifest`(이름·시작 위치·standalone 표시·아이콘), `public/icon*.png`·`icon.svg`, `public/sw.js`(서비스 워커). 서비스 워커는 화면 껍데기(`/`, manifest, 아이콘)만 보관해 오프라인에서도 앱이 열리게 합니다. `/api/` 요청은 가로채지 않으므로 로그인 정보·기기 승인 정보·메모는 이 기기에 저장하지 않습니다. 오프라인이면 화면에 "오프라인입니다…" 안내가 뜹니다. **앱으로 설치했다는 사실은 서버에 아무 신뢰도 주지 않습니다.** 설치해도 아래 승인 절차를 똑같이 거칩니다.
+- **기기 승인 화면**: 로그인한 뒤 화면이 `POST /api/devices/status`로 이 기기의 상태(없음·승인 대기·승인됨·회수됨)를 서버에 묻습니다. **승인 전에는 메모 칸도 목록도 보이지 않고, 메모 요청도 보내지 않습니다.** 승인된 기기에서만 기존 자료실 화면이 열립니다.
+- **서버가 승인을 정합니다** (`src/device-routes.mjs`):
+  - 기기 비밀은 서버가 만든 무작위 값이며 JS가 읽을 수 없는 `HttpOnly; Secure; SameSite=Strict` 쿠키(`aleph_dev`, `Path=/api`)에만 있습니다. DB(`devices` 테이블)에는 SHA-256 지문만 저장합니다. **기기 키·토큰을 localStorage·sessionStorage·IndexedDB에 넣지 않습니다.**
+  - 첫 기기: 승인 대기 상태에서 비밀번호를 다시 입력하면 **서버가** Supabase Auth로 직접 확인한 뒤 승인합니다. 화면의 버튼만으로는 승인되지 않습니다. 틀리면 401(`PASSWORD_NOT_CONFIRMED`)입니다.
+  - 이미 승인된 기기가 있으면 새 기기는 비밀번호만으로 승인되지 않습니다(403 `APPROVAL_FROM_TRUSTED_DEVICE_REQUIRED`). 승인된 기기가 "내 기기" 목록에서 **서명된 요청**으로 승인·거부·회수해야 합니다(`/api/devices/decide`, `/api/devices/revoke`).
+  - 로그인한 학생(브라우저)의 `/api/notes` 요청은 승인된 기기의 쿠키가 없으면 403(`DEVICE_NOT_APPROVED`)입니다.
+- **요청 서명** (`src/device-gate.mjs`): 승인된 기기만 서버에서 서명 키를 받고, 키는 탭 메모리에만 둡니다(서버 비밀·사용자·기기·한 시간 구간으로 만든 HMAC 키). 메모 요청마다 `X-Aleph-Signature: v1.<시각>.<nonce>.<키 구간>.<서명>`을 보냅니다. 서명 대상은 **메서드·경로·본문 지문·시각·nonce·기기 ID**입니다.
+  - 서명이 없으면 401 `SIGNATURE_REQUIRED` (설치형 앱이 서명 없이 보호 요청을 보내는 공격).
+  - 서명한 뒤 경로를 바꾸면(다른 메모 ID, 다른 동작) 서버가 실제로 받은 경로로 다시 계산한 값과 맞지 않아 401 `SIGNATURE_INVALID`.
+  - 서명한 뒤 본문(수정 내용)을 바꾸면 본문 지문이 달라져 401 `SIGNATURE_INVALID`.
+  - 시각이 60초 넘게 어긋나면 `SIGNATURE_EXPIRED`, 키 구간이 지났으면 `SIGNATURE_KEY_EXPIRED`, 같은 nonce를 다시 쓰면 `SIGNATURE_REPLAY`입니다.
+- `vercel.json`에 `/api/devices/:action` 재작성(같은 함수 `api/notes.js`의 `?device=`)과 `/sw.js` 헤더를 더했습니다. 새 서버 함수 파일은 만들지 않았습니다(`package/baseline-functions.json` 기준표 유지).
+- `supabase/schema.sql`에 `devices` 테이블을 더했습니다(RLS 켬, `public`·`anon`·`authenticated` 권한 회수, 서버 전용 키만 접근). `policy/verified-policy.json`은 이 세 문장을 포함해 다시 만들었습니다(`devices` DB 문장 3개만 추가됨).
+- `src/decider.mjs`는 바꾸지 않았습니다. 판정기 요청 계약(`docs/DECIDER_REQUEST.md`)에는 기기 승인 값이 없으므로 `request.device` 같은 값을 읽지 않고, 기기 승인은 판정기가 아니라 서버 함수가 정합니다. `RULE_IDS`는 그대로 세 개입니다.
+
+### 11단계 확인 순서
+
+1. `npm install`, `npm run test:device`(서명 8건·서버 흐름 3건 시험).
+2. 시크릿 창에서 배포 주소로 로그인합니다. **승인 전**: 메모 칸이 보이지 않고 "승인되지 않았습니다" 안내만 나와야 합니다. `/api/notes`를 로그인 토큰만으로 부르면 403 `DEVICE_NOT_APPROVED`여야 합니다.
+3. "이 기기 승인 요청" → 비밀번호 다시 입력 → 승인. 기존 메모 화면(추가·수정·삭제·로그아웃)이 그대로 열려야 합니다.
+4. 서명 없이 토큰과 기기 쿠키만으로 `/api/notes`를 부르면 401 `SIGNATURE_REQUIRED`여야 합니다.
+5. `npm run bundle`은 manifest·서비스 워커 공개 여부와 로그인 없는 기기 경로 401을 점검합니다(심판 판정이 아닙니다).
+
+### 11단계에서 알려진 한계 (솔직히)
+
+- **심판·운영 엔진 토큰**: `who.kind === 'judge'` 토큰은 이 앱의 기기 쿠키·서명을 거치지 않습니다. 계약 문서대로 운영 엔진(릴레이)이 기기와 경로를 먼저 확인하기 때문이며, 이 앱이 그 확인을 대신하지 않습니다.
+- **nonce 재사용 방지는 서버 인스턴스 안에서만** 기억합니다. 서버리스 인스턴스가 여러 개이면 60초 창 안의 재전송을 다른 인스턴스가 못 막을 수 있습니다. 시각 창(60초)과 경로·본문 서명이 남은 방어입니다.
+- 서명 키는 탭 메모리에 있으므로, 그 탭의 스크립트가 탈취되면(XSS) 키도 쓰일 수 있습니다. 대신 키를 저장소에 남기지 않고 한 시간마다 바뀝니다. 승인된 기기를 모두 잃으면 앱 안에서는 새 기기를 승인할 수 없고, Supabase에서 `devices` 행을 직접 정리해야 합니다.
+- 오프라인에서는 보호 자료를 보여 주지 않습니다(저장하지 않습니다).
+- 시험 상태: 아래 "11단계 실행 기록"에 직접 실행한 것만 적습니다. 적지 않은 것은 **미실행**입니다.
+
+## 이전 단계: 10단계 「백업에서 자료실을 되살립니다」
+
+(10단계 당시 기록입니다. 지금은 `step`이 11입니다.) 1~9단계의 접근 규칙(`src/decider.mjs`의 규칙 세 개, `allowedRoutes`, DB 접근 정책)과 `src/detect.mjs`의 `burst_read`는 그대로 두고, 침해 뒤에 되돌릴 수 있는 사본과 복원 절차를 더했습니다.
 
 ### 안전 정책과 검증된 사본 (`scripts/policy-backup.mjs`, `policy/`)
 
