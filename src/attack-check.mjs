@@ -1,7 +1,23 @@
 // The student changes this check as each stage adds an attack to the same app.
 // Never return tokens, private keys, real names, or note bodies.
-// 격리 환경에는 전역 Buffer 가 없을 수 있어서 btoa 로 base64url 을 만듭니다(값은 모두 ASCII 입니다).
-const b64 = (value) => btoa(JSON.stringify(value)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+// 격리 환경에는 Buffer·btoa 가 없을 수 있어서, 전역 함수 없이 ASCII 문자열을 base64url 로 바꿉니다.
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const b64 = (value) => {
+  const text = JSON.stringify(value);
+  let out = '';
+  for (let i = 0; i < text.length; i += 3) {
+    const a = text.charCodeAt(i);
+    const b = i + 1 < text.length ? text.charCodeAt(i + 1) : -1;
+    const c = i + 2 < text.length ? text.charCodeAt(i + 2) : -1;
+    out += B64[a >> 2] + B64[((a & 3) << 4) | (b < 0 ? 0 : b >> 4)];
+    if (b >= 0) out += B64[((b & 15) << 2) | (c < 0 ? 0 : c >> 6)];
+    if (c >= 0) out += B64[c & 63];
+  }
+  return out;
+};
+// 시간 제한용 AbortSignal 이 없는 환경에서도 멈추지 않게 확인 뒤 씁니다.
+const limit = () => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+  ? AbortSignal.timeout(10000) : undefined);
 
 export async function runAttackChecks(config) {
   if (config.step < 5) throw new Error('이 단계의 공격 점검을 src/attack-check.mjs에 구현해 주세요.');
@@ -16,7 +32,7 @@ export async function runAttackChecks(config) {
     throw new Error('aleph.config.json의 실제 배포 주소를 먼저 넣어 주세요.');
   }
   const call = (path, init = {}) => fetch(new URL(path, app), {
-    redirect: 'error', signal: AbortSignal.timeout(10000), ...init,
+    redirect: 'error', signal: limit(), ...init,
   });
   const describe = async (response) => {
     let json = false;
@@ -43,7 +59,7 @@ export async function runAttackChecks(config) {
       observed: '미실행: originalApiUrl 또는 SUPABASE_PUBLISHABLE_KEY 환경변수가 없음' };
   } else {
     const response = await fetch(config.originalApiUrl + '?select=id&limit=1', {
-      redirect: 'error', signal: AbortSignal.timeout(10000),
+      redirect: 'error', signal: limit(),
       headers: { apikey: publishable, authorization: `Bearer ${publishable}` },
     });
     direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 401 또는 403',
