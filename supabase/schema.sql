@@ -91,3 +91,22 @@ revoke truncate, references, trigger on table public.notes_audit from service_ro
 revoke truncate, references, trigger on table public.notes_backup from service_role;
 revoke usage on sequence public.notes_audit_id_seq from public, anon, authenticated;
 grant usage, select on sequence public.notes_audit_id_seq to service_role;
+
+-- 11단계: 기기 등록부. 브라우저(기기)가 승인을 요청하면 pending 으로 들어가고, 서버가 확인한 뒤에만 approved 가 됩니다.
+-- 기기 비밀은 저장하지 않고 SHA-256 지문(secret_sha256)만 둡니다. 서버 전용 키(service_role)만 접근합니다.
+create table if not exists public.devices (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  secret_sha256 text not null,
+  label text not null default '',
+  status text not null default 'pending' check (status in ('pending', 'approved', 'revoked')),
+  created_at timestamptz not null default now(),
+  approved_at timestamptz,
+  last_seen_at timestamptz,
+  unique (owner_id, secret_sha256)
+);
+create index if not exists devices_owner_idx on public.devices (owner_id, created_at);
+
+alter table public.devices enable row level security;
+revoke all on table public.devices from public, anon, authenticated;
+grant select, insert, update on table public.devices to service_role;
