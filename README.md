@@ -2,9 +2,63 @@
 
 이 저장소는 방어전 시작 틀에서 만든 학생 본인의 Public 저장소입니다. 모든 메모는 실습을 위해 만든 가상 자료이고, 실제 개인정보·토큰·비밀키는 넣지 않습니다. 코딩 도구는 [AGENTS.md](AGENTS.md)를 먼저 읽고 한 번에 한 단계만 고칩니다.
 
-## 현재 단계: 11단계 「나만의 접속 앱을 완성합니다」
+## 현재 단계: 12단계 「탈환 작전실을 완성합니다」
 
-`aleph.config.json`의 `step`은 11입니다. 1~10단계의 접근 규칙(`src/decider.mjs`, `allowedRoutes`, DB 접근 정책, 복원 경로)은 그대로 두고, 자료실 화면을 설치형 웹앱으로 다듬고 **서버가 승인한 기기에서만 자료실이 열리게** 했습니다. 따로 설치하는 접속 프로그램은 만들지 않았습니다.
+`aleph.config.json`의 `step`은 12입니다. 1~11단계의 방어(로그인·소유자 검사·판정기 규칙·탐지·복원·기기 승인과 요청 서명)는 그대로 두고, 이 자료실 안에 **탈환 작전실** 화면과 **정상·금지 요청 실측 표 절차**를 더했습니다.
+
+### 학생이 만든 것과 제공된 것 (출처)
+
+| 구분 | 내용 |
+|---|---|
+| **학생(본인)이 만든 것** | `src/decider.mjs`(규칙 3개), `src/detect.mjs`(`burst_read`), `api/*.js`·`src/*.mjs`의 로그인 검증 사용·소유자 검사·복원·기기 승인·요청 서명, `public/index.html`(자료실·기기 승인·탈환 작전실 화면), `public/sw.js`·manifest, `scripts/matrix-run.mjs`, `src/ops-summary.mjs`, 시험 코드 |
+| **제공된 것(ALEPH SDP 엔진·시작 틀)** | ALEPH SDP 엔진(요청 앞에서 신원·기기·경로를 확인하고 `docs/DECIDER_REQUEST.md`의 판정 계약으로 학생 판정기를 부르는 운영 쪽 엔진), 심판 서버와 `judgeIssuer`, 시작 틀(`api/auth.js`·`api/notes.js`의 뼈대, `src/verify-login.mjs`, `scripts/bundle.mjs`, `package/` 양식). 이 저장소는 엔진을 복제하거나 흉내 내지 않고, 엔진 코드는 들어 있지 않습니다. |
+| 외부 서비스 | Supabase(로그인·DB), Vercel(배포·서버 함수) |
+
+### 탈환 작전실 화면 (제작 1)
+
+- 위치: 로그인하고 이 기기가 승인된 뒤 나오는 자료실 화면의 "탈환 작전실" 칸에서 **"서버에서 지금 상태 불러오기"**를 누릅니다. 요청은 `GET /api/ops/summary`이고, 승인된 기기의 **서명된 요청**만 받습니다(없으면 401, 로그인이 없으면 401).
+- 화면에 보이는 것은 모두 서버가 방금 **실제로 실행하거나 읽은** 값이며, 응답 머리글 `X-Request-Id`를 화면에 같이 보여 줍니다.
+  - **판정기**: 규칙 이름·자원 구역, 그리고 서버가 `src/decider.mjs`의 `decide()`에 가상 요청 10건을 넣어 얻은 실제 결과와, 표에 따로 적어 둔 기대값의 비교(`src/ops-summary.mjs`의 `DECIDER_CASES`).
+  - **탐지**: `burst_read` 기준(10분·120건 초과)과, 서버가 `detect()`에 가상 사건 5묶음을 넣은 실제 결과.
+  - **회수 상태**: 내 `devices` 등록부의 승인·대기·회수 개수. 탐지의 회수 제안을 집행하는 연결은 **없음**(제안만)이라고 그대로 적습니다.
+  - **복구 버전**: 검증된 안전 정책 사본의 버전(해시 앞 12자리)과 지금 정책과 다른 항목 수, 내 메모 복원 사본 건수, 내 감사 기록 건수(이벤트 이름별).
+  - **실측 기록**: 아래 표(`public/verification-matrix.json`)의 건수와 줄별 결과. 이 줄들은 **고정된 과거 실행 기록**이며 화면이 지금 보낸 것이 아니라고 화면에 적습니다.
+- 가상 메모 본문·토큰·기기 비밀·다른 사용자의 기록은 가져오지도 보여 주지도 않습니다. 성공 문구로 통과를 대신하지 않고, 기대와 다르면 "불일치", 실행하지 않았으면 "미실행"으로 표시합니다.
+
+### 정상·금지 요청 실측 표 (제작 2)
+
+- 절차: `npm run matrix:run`(`scripts/matrix-run.mjs`). 환경변수 `ALEPH_BASE_URL`, `ALEPH_A_EMAIL`, `ALEPH_A_PASSWORD`, `ALEPH_B_EMAIL`, `ALEPH_B_PASSWORD`(가상 시험 계정 둘, 비밀번호는 환경변수로만)를 넣고 실행하면 배포 주소에 실제 요청을 보내 `docs/VERIFICATION_MATRIX.md`와 `public/verification-matrix.json`을 씁니다. 매번 새 시험 계정을 쓰세요(승인된 기기 쿠키를 저장하지 않기 때문입니다).
+- 표의 줄: ID, 단계, 요청, **기대**, **실제 API 결과**, **요청 ID**(서버 머리글 `X-Request-Id`), 확인 시각, 일치 여부. 정상 요청(허용)과 금지 요청(거부)이 모두 들어 있고, 6~9단계 판정기·탐지는 배포된 서버가 가상 요청으로 직접 실행한 결과(`/api/ops/summary`)를 옮긴 줄입니다.
+- **41종 시험**: 방어전 괴물 41종(상황실의 "잡은 괴물 n / 41")의 판정은 심판 서버의 결과만 근거입니다. 이 표의 통과 건수를 41종 통과로 세지 않으며, 이 저장소는 41종 전체 목록을 갖고 있지 않아 일대일로 대응시키지도 않았습니다. 이 표가 직접 보낸 것은 아래 "12단계 실행 기록"의 줄뿐이고, 나머지는 **미실행**입니다.
+
+### 설치·실행·중지·복구 (제작 3, 검사한 커밋 기준)
+
+검사 기준 커밋은 제출할 때 배포 주소의 `/aleph.json`이 알려 주는 `commit` 값입니다(README가 자기 커밋 번호를 적을 수 없으므로 이 파일에 번호를 쓰지 않습니다).
+
+1. **설치**: Node 22 이상, `npm install`. Supabase 프로젝트를 만들고 SQL Editor에서 `supabase/schema.sql`을 실행합니다(`notes`·`notes_backup`·`notes_audit`·`devices`). Vercel에 새 프로젝트로 연결하고 환경변수 `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY`의 **이름만** 맞춰 값은 Vercel 비밀 입력란에 넣습니다. `aleph.config.json`의 `publicAppUrl`·`repoUrl`·`identityProvider`를 내 값으로 고칩니다(`judgeIssuer`는 바꾸지 않습니다).
+2. **실행**: Vercel에 배포하면 `npm run build`가 공개 폴더를 만들고 `api/notes.js`·`api/auth.js`가 서버 함수로 뜹니다. 화면에서 가입·로그인 → "이 기기 승인 요청" → 비밀번호 다시 확인 → 자료실이 열립니다.
+3. **시험**: `npm run test:device`(기기·서명 11건), `npm run test:ops`(작전실 요약 5건), `npm run test:restore`, `npm run test:r5`, `npm run test:package`, `npm run matrix:run`(배포 주소 실측), `npm run bundle`(자기 점검).
+4. **중지**: 서버 함수는 Vercel 프로젝트의 배포를 내리거나 Supabase 프로젝트를 일시 중지하면 멈춥니다. 앱만 막고 싶으면 승인된 기기를 모두 회수(작전실의 "내 기기" 목록)하면 새 요청이 `DEVICE_NOT_APPROVED`로 거부됩니다.
+5. **복구**: 메모 한 건은 `POST /api/notes/restore`. 안전 정책은 `npm run policy:diff` → `npm run policy:restore -- --apply`(검증된 사본 `policy/verified-policy.json` 기준, 시험 사본만 되돌립니다). 승인된 기기를 모두 잃었을 때는 Supabase SQL Editor에서 그 계정의 `devices` 행을 직접 지워야 새 기기를 비밀번호로 승인할 수 있습니다. 이전 배포로 돌아가려면 Vercel Deployments에서 직전 정상 배포를 Promote 합니다. 기존 자료를 지우는 명령은 쓰지 않습니다.
+
+### 12단계 실행 기록 (2026-12-14, 배포 주소에서 직접 실행)
+
+- 실행한 표: `docs/VERIFICATION_MATRIX.md`(60줄: 실행 59줄, 기대와 일치 59줄, 불일치 0줄, 미실행 1줄). 이 표는 새 가상 시험 계정 `step12.a@example.com`·`step12.b@example.com`로 만들었고, 실행 시점의 배포 커밋은 표 머리에 적혀 있습니다(`8d05bd74c3c0`). 이 실행 뒤에 바뀐 것은 `api/notes.js`가 정책 파일을 함수에 포함시키도록 경로를 글자 그대로 적은 것 하나입니다(작전실 요약의 "복구 버전" 칸만 영향).
+- **표의 첫 시험에서 불일치 1건이 나왔습니다**: 두 번째 기기가 틀린 비밀번호로 승인을 시도하면 401이 나올 줄 알았는데, 실제로는 이미 승인된 기기가 있어서 비밀번호를 보기 전에 403(`APPROVAL_FROM_TRUSTED_DEVICE_REQUIRED`)이 났습니다. 코드가 아니라 기대값이 틀렸고(비밀번호가 맞는지 추측할 틈을 주지 않는 쪽이 더 안전), 기대값을 고친 뒤 `틀린 비밀번호 → 401 PASSWORD_NOT_CONFIRMED`는 첫 기기 줄(M15)로 따로 확인했습니다. 시험 계정의 기기 행을 지우고 새로 실행한 결과가 위 표입니다.
+- **화면의 수치와 서버 기록의 대조(직접 실행)**: 새 가상 시험 계정 `step12.c@example.com`으로 브라우저에서 기기를 승인하고 가상 메모 두 건을 만든 뒤 작전실 화면을 불러왔습니다. 화면은 승인 기기 1·메모 복원 사본 2건·감사 기록 2건(`note_created` 2)을 보여 주었고, 같은 시각 Supabase SQL Editor에서 이 계정의 `devices`(approved 1), `notes_backup`(2), `notes_audit`(`note_created` 2)를 세어 보니 같았습니다. 정책 사본은 버전 `03419603a19e`, 지금 정책과 다른 항목 0개로 표시됐습니다.
+- 시험 코드: `test/device-gate.test.mjs` 11건, `test/ops-summary.test.mjs` 5건. 이 환경에서 `npm`·`node --test`가 파일 경로를 열지 못해, 필요한 소스를 한 파일로 합쳐 `node`로 직접 실행했고 모두 통과했습니다. `npm run test:*` 명령 자체는 실행하지 못했습니다.
+
+미실행:
+- 방어전 괴물 41종 전체. 위 표가 보낸 요청을 41종 통과로 세지 않습니다. **미실행**입니다.
+- 표의 M04(공개 키로 원본 Supabase 자료 API를 직접 조회): 공개 키 값을 넣지 않아 실행하지 않았습니다. **미실행**입니다.
+- `npm install`, `npm run bundle`, `npm run decider:test`, `npm run detect:test`, `npm run test:r5`·`test:package`·`test:restore`·`policy:*` 명령: 이 환경에서 실행하지 못했습니다. **미실행**입니다.
+- 앱 설치 화면(beforeinstallprompt)과 오프라인 안내 화면, 서버리스 인스턴스가 여러 개일 때의 서명 재사용 방지: 직접 확인하지 않았습니다. **미실행**입니다.
+- 탐지의 회수 제안을 실제로 집행하는 연결: 이 앱에는 없습니다. 작전실 화면에도 "제안만, 미연결"로 표시합니다.
+- `package/`의 배포 안내(`README.md`·`ARCHITECTURE.md`·`DEMO.md`·`SELF-CHECK.md`·`THREAT-INTEL.md`)는 시작 틀 양식 그대로이며 4차 패키징 단계에서 채웁니다. 이 단계에서는 `package/POLICIES.md`의 규칙 표에 11·12단계 줄만 더했습니다.
+
+## 이전 단계: 11단계 「나만의 접속 앱을 완성합니다」
+
+(11단계 당시 기록입니다. 지금은 `step`이 12입니다.) 1~10단계의 접근 규칙(`src/decider.mjs`, `allowedRoutes`, DB 접근 정책, 복원 경로)은 그대로 두고, 자료실 화면을 설치형 웹앱으로 다듬고 **서버가 승인한 기기에서만 자료실이 열리게** 했습니다. 따로 설치하는 접속 프로그램은 만들지 않았습니다.
 
 ### 무엇을 더했나
 
