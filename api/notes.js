@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { createLoginVerifier } from '../src/verify-login.mjs';
 import { createNotesStore, contentHash } from '../src/notes-store.mjs';
+import { createDevicesStore } from '../src/devices-store.mjs';
+import { createDeviceService } from '../src/device-routes.mjs';
 
 // 3단계: 로그인한 사용자의 가상 메모 CRUD 서버 함수입니다.
 // - 서버가 Authorization 토큰을 직접 검증합니다(src/verify-login.mjs).
@@ -13,6 +15,8 @@ import { createNotesStore, contentHash } from '../src/notes-store.mjs';
 // 8단계: 이 함수가 다루는 자원은 메모 구역뿐입니다(자원 ID: memo:collection, memo:item). 요청 본문·화면 메뉴의
 // role 같은 값은 읽지 않고, 접근은 검증된 토큰의 사용자 ID와 DB에 저장된 owner_id 대조로만 정합니다.
 // 거부한 이유는 짧은 코드만 서버 로그에 남깁니다(토큰·메모 내용은 남기지 않습니다).
+// 11단계: 로그인한 학생(브라우저)의 메모 요청은 서버가 승인한 기기의 쿠키와 그 기기가 서명한 요청(method·경로·본문 지문)이
+// 모두 있어야 열립니다. 기기 승인 흐름은 /api/devices/:action(같은 함수의 ?device=)이 맡습니다(src/device-routes.mjs).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 let cached;
 
@@ -22,9 +26,14 @@ function runtime() {
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) throw new Error('missing_env');
   const config = JSON.parse(readFileSync(new URL('../aleph.config.json', import.meta.url), 'utf8'));
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   cached = {
     verify: createLoginVerifier({ config, supabaseSecretKey: key }),
-    store: createNotesStore(createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })),
+    store: createNotesStore(db),
+    devices: createDeviceService({
+      devices: createDevicesStore(db), db, serverSecret: key, supabaseUrl: url,
+      publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY,
+    }),
   };
   return cached;
 }
@@ -159,8 +168,23 @@ export default async function handler(request, response) {
     response.setHeader('WWW-Authenticate', 'Bearer');
     return send(response, 401, { error: 'UNAUTHENTICATED', message: '로그인이 필요합니다.' });
   }
-  const notes = rt.store.forOwner(who.userId);
+  const deviceAction = typeof request.query?.device === 'string' ? request.query.device : null;
+  if (deviceAction !== null) return rt.devices.handle({ request, response, who, action: deviceAction, send });
   const action = typeof request.query?.action === 'string' ? request.query.action : null;
+  if (who.kind === 'student') {
+    // 11단계: 승인된 기기 + 서명. 서명에는 서버가 실제로 받은 경로(라우트에서 다시 만든 값)를 쓰므로,
+    // 서명한 뒤 다른 메모 경로나 다른 동작으로 바꿔 보내면 계산이 맞지 않습니다.
+    const queryId = typeof request.query?.id === 'string' ? request.query.id : null;
+    const signedPath = action !== null ? `/api/notes/${action}` : queryId !== null ? `/api/notes/${queryId}` : '/api/notes';
+    const gated = await rt.devices.gate({ request, who, method: request.method, path: signedPath, body: request.body });
+    if (!gated.ok) {
+      logDeny(`device_gate_${gated.error.toLowerCase()}`);
+      response.setHeader('X-Resource-Id', 'device:gate');
+      if (gated.status === 401) response.setHeader('WWW-Authenticate', 'Bearer');
+      return send(response, gated.status, gated.state ? { error: gated.error, state: gated.state } : { error: gated.error });
+    }
+  }
+  const notes = rt.store.forOwner(who.userId);
   if (action !== null) return handleAction({ request, response, notes, who, action });
   const id = typeof request.query?.id === 'string' ? request.query.id : null;
   response.setHeader('X-Resource-Id', id === null ? 'memo:collection' : 'memo:item');
