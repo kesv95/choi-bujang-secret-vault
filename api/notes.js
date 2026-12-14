@@ -5,6 +5,7 @@ import { createLoginVerifier } from '../src/verify-login.mjs';
 import { createNotesStore, contentHash } from '../src/notes-store.mjs';
 import { createDevicesStore } from '../src/devices-store.mjs';
 import { createDeviceService } from '../src/device-routes.mjs';
+import { buildOpsSummary, policyStatus } from '../src/ops-summary.mjs';
 
 // 3단계: 로그인한 사용자의 가상 메모 CRUD 서버 함수입니다.
 // - 서버가 Authorization 토큰을 직접 검증합니다(src/verify-login.mjs).
@@ -30,6 +31,7 @@ function runtime() {
   cached = {
     verify: createLoginVerifier({ config, supabaseSecretKey: key }),
     store: createNotesStore(db),
+    deviceStore: createDevicesStore(db),
     devices: createDeviceService({
       devices: createDevicesStore(db), db, serverSecret: key, supabaseUrl: url,
       publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY,
@@ -153,7 +155,44 @@ async function handleAction({ request, response, notes, who, action }) {
   });
 }
 
+// 12단계: 탈환 작전실 요약(GET /api/ops/summary). 승인된 기기의 서명된 요청만 받고, 내 계정의 기록만 셉니다.
+async function handleOps({ request, response, rt, who, requestId, action }) {
+  response.setHeader('X-Resource-Id', `ops:${action}`);
+  if (action !== 'summary') return send(response, 404, { error: 'NOT_FOUND' });
+  if (request.method !== 'GET') {
+    response.setHeader('Allow', 'GET');
+    return send(response, 405, { error: 'METHOD_NOT_ALLOWED' });
+  }
+  try {
+    const notes = rt.store.forOwner(who.userId);
+    const [devices, backups, auditRows] = await Promise.all([
+      rt.deviceStore.forOwner(who.userId).list(), notes.listBackups(), notes.listAuditEvents()]);
+    for (const part of [devices, backups, auditRows]) if (part.error) throw new Error(part.error.code ?? 'store');
+    let policy;
+    try {
+      const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+      policy = policyStatus({
+        verified: JSON.parse(read('../policy/verified-policy.json')),
+        config: JSON.parse(read('../aleph.config.json')),
+        schemaSql: read('../supabase/schema.sql'),
+      });
+    } catch {
+      policy = { source: 'live_server_read', snapshotOk: false, reason: '정책 파일을 읽지 못했습니다.' };
+    }
+    const summary = await buildOpsSummary({
+      devices: devices.data ?? [], backupCount: (backups.data ?? []).length,
+      audit: auditRows.data ?? [], auditTruncated: (auditRows.data ?? []).length >= 1000, policy, requestId });
+    return send(response, 200, summary);
+  } catch (error) {
+    console.error('ops summary failed', error?.message ?? 'unknown');
+    return send(response, 502, { error: 'OPS_SUMMARY_FAILED' });
+  }
+}
+
 export default async function handler(request, response) {
+  // 12단계: 요청 ID를 응답 머리글로 돌려줘서, 시험 기록(docs/VERIFICATION_MATRIX.md)과 서버 로그를 이어 볼 수 있게 합니다.
+  const requestId = String(request.headers['x-vercel-id'] ?? randomUUID()).slice(0, 80);
+  response.setHeader('X-Request-Id', requestId);
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   let rt;
@@ -170,12 +209,13 @@ export default async function handler(request, response) {
   }
   const deviceAction = typeof request.query?.device === 'string' ? request.query.device : null;
   if (deviceAction !== null) return rt.devices.handle({ request, response, who, action: deviceAction, send });
+  const opsAction = typeof request.query?.ops === 'string' ? request.query.ops : null;
   const action = typeof request.query?.action === 'string' ? request.query.action : null;
   if (who.kind === 'student') {
     // 11단계: 승인된 기기 + 서명. 서명에는 서버가 실제로 받은 경로(라우트에서 다시 만든 값)를 쓰므로,
     // 서명한 뒤 다른 메모 경로나 다른 동작으로 바꿔 보내면 계산이 맞지 않습니다.
     const queryId = typeof request.query?.id === 'string' ? request.query.id : null;
-    const signedPath = action !== null ? `/api/notes/${action}` : queryId !== null ? `/api/notes/${queryId}` : '/api/notes';
+    const signedPath = opsAction !== null ? `/api/ops/${opsAction}` : action !== null ? `/api/notes/${action}` : queryId !== null ? `/api/notes/${queryId}` : '/api/notes';
     const gated = await rt.devices.gate({ request, who, method: request.method, path: signedPath, body: request.body });
     if (!gated.ok) {
       logDeny(`device_gate_${gated.error.toLowerCase()}`);
@@ -183,6 +223,10 @@ export default async function handler(request, response) {
       if (gated.status === 401) response.setHeader('WWW-Authenticate', 'Bearer');
       return send(response, gated.status, gated.state ? { error: gated.error, state: gated.state } : { error: gated.error });
     }
+  }
+  if (opsAction !== null) {
+    if (who.kind !== 'student') return send(response, 403, { error: 'OPS_STUDENT_ONLY' });
+    return handleOps({ request, response, rt, who, requestId, action: opsAction });
   }
   const notes = rt.store.forOwner(who.userId);
   if (action !== null) return handleAction({ request, response, notes, who, action });
