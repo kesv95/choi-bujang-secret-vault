@@ -31,8 +31,9 @@ export async function runAttackChecks(config) {
       || app.pathname !== '/' || app.hostname.endsWith('.example')) {
     throw new Error('aleph.config.json의 실제 배포 주소를 먼저 넣어 주세요.');
   }
-  const call = (path, init = {}) => fetch(new URL(path, app), {
-    redirect: 'error', signal: limit(), ...init,
+  // 심판은 요청에 붙은 꼬리표(alephEvidence)로 어느 점검의 요청인지 압니다. 점검마다 그 점검의 attackId 를 붙입니다.
+  const call = (path, attackId, init = {}) => fetch(new URL(path, app), {
+    redirect: 'error', signal: limit(), alephEvidence: { caseId: attackId, requestKey: 'probe' }, ...init,
   });
   const describe = async (response) => {
     let json = false;
@@ -42,11 +43,11 @@ export async function runAttackChecks(config) {
   // 서명이 없는 가짜 토큰(alg none). 서버가 서명을 확인하지 않으면 통과해 버립니다.
   const forged = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: '00000000-0000-4000-8000-000000000000',
     role: 'authenticated', aud: 'authenticated', exp: 4102444800 })}.AAAA`;
-  const noToken = await call('/api/notes');
+  const noToken = await call('/api/notes', 'no_token_list');
   // 심판의 격리 환경은 GET·HEAD 만 보낼 수 있어서, 쓰기 요청(POST·PUT·DELETE)이 필요한 점검은 보내지 않고 not_run 으로 둡니다.
   // 같은 점검은 docs/VERIFICATION_MATRIX.md 의 실측 표(배포 주소에서 직접 실행)에 있습니다.
-  const fake = await call('/api/notes', { headers: { authorization: `Bearer ${forged}` } });
-  const legacy = await call('/data.json');
+  const fake = await call('/api/notes', 'forged_token_list', { headers: { authorization: `Bearer ${forged}` } });
+  const legacy = await call('/data.json', 'legacy_data_json');
   // 원본 Supabase 자료 API를 공개 키(anon)로 직접 부르면 거부되어야 합니다. 공개 키는 코드에 두지 않고
   // 실행할 때 환경변수로만 받습니다.
   const publishable = typeof process === 'undefined' ? undefined : process.env?.SUPABASE_PUBLISHABLE_KEY;
@@ -56,7 +57,7 @@ export async function runAttackChecks(config) {
       observed: 'not_run' };
   } else {
     const response = await fetch(config.originalApiUrl + '?select=id&limit=1', {
-      redirect: 'error', signal: limit(),
+      redirect: 'error', signal: limit(), alephEvidence: { caseId: 'direct_original_api_anon', requestKey: 'probe' },
       headers: { apikey: publishable, authorization: `Bearer ${publishable}` },
     });
     direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 401 또는 403',
@@ -66,11 +67,11 @@ export async function runAttackChecks(config) {
   // (승인된 기기의 서명 요청 정상 경로는 로그인 계정과 브라우저가 필요해서 이 점검이 보내지 않습니다. 직접 확인 절차는 README 에 있습니다.)
   const extra = [];
   if (config.step >= 11) {
-    const manifest = await call('/manifest.webmanifest');
+    const manifest = await call('/manifest.webmanifest', 'manifest_public');
     let manifestOk = false;
     try { const parsed = await manifest.json(); manifestOk = Boolean(parsed?.name && parsed?.start_url && parsed?.display); } catch { /* JSON 아님 */ }
-    const worker = await call('/sw.js');
-    const opsNoToken = config.step >= 12 ? await call('/api/ops/summary') : null;
+    const worker = await call('/sw.js', 'service_worker_public');
+    const opsNoToken = config.step >= 12 ? await call('/api/ops/summary', 'no_token_ops_summary') : null;
     extra.push(
       { attackId: 'manifest_public', expected: 'manifest 는 200 이고 name·start_url·display 가 있음',
         observed: `HTTP ${manifest.status}, 필수 항목 ${manifestOk ? '있음' : '없음'}` },
