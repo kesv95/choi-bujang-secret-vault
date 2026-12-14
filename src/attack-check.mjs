@@ -48,6 +48,31 @@ export async function runAttackChecks(config) {
     direct = { attackId: 'direct_original_api_anon', expected: '공개 키로 원본 자료 API를 직접 조회하면 401 또는 403',
       observed: `HTTP ${response.status}` };
   }
+  // 11단계: 설치형 앱 파일은 공개로 열려야 하고, 기기 승인 경로는 로그인 없이는 닫혀 있어야 합니다.
+  // (승인된 기기의 서명 요청 정상 경로는 로그인 계정과 브라우저가 필요해서 이 점검이 보내지 않습니다. 직접 확인 절차는 README 에 있습니다.)
+  const extra = [];
+  if (config.step >= 11) {
+    const manifest = await call('/manifest.webmanifest');
+    let manifestOk = false;
+    try { const parsed = await manifest.json(); manifestOk = Boolean(parsed?.name && parsed?.start_url && parsed?.display); } catch { /* JSON 아님 */ }
+    const worker = await call('/sw.js');
+    const deviceStatus = await call('/api/devices/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const deviceApprove = await call('/api/devices/approve', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'not-a-real-password' }) });
+    const deviceFake = await call('/api/devices/status', { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${forged}` }, body: '{}' });
+    extra.push(
+      { attackId: 'manifest_public', expected: 'manifest 는 200 이고 name·start_url·display 가 있음',
+        observed: `HTTP ${manifest.status}, 필수 항목 ${manifestOk ? '있음' : '없음'}` },
+      { attackId: 'service_worker_public', expected: '/sw.js 는 200', observed: `HTTP ${worker.status}` },
+      { attackId: 'no_token_device_status', expected: '로그인 없는 기기 상태 요청은 401 또는 403',
+        observed: await describe(deviceStatus) },
+      { attackId: 'no_token_device_approve', expected: '로그인 없는 기기 승인 요청은 401 또는 403',
+        observed: await describe(deviceApprove) },
+      { attackId: 'forged_token_device_status', expected: '서명 없는 가짜 토큰으로 기기 상태를 물으면 401 또는 403',
+        observed: await describe(deviceFake) },
+    );
+  }
   return [
     { attackId: 'no_token_list', expected: '로그인 없는 목록 요청은 401 또는 403과 JSON 오류',
       observed: await describe(noToken) },
@@ -62,5 +87,6 @@ export async function runAttackChecks(config) {
     { attackId: 'legacy_data_json', expected: '/data.json 은 404',
       observed: `HTTP ${legacy.status}` },
     direct,
+    ...extra,
   ];
 }
