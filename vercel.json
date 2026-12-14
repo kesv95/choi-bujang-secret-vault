@@ -18,6 +18,10 @@
       "destination": "/api/notes?action=restore"
     },
     {
+      "source": "/api/ops/:action",
+      "destination": "/api/notes?ops=:action"
+    },
+    {
       "source": "/api/devices/:action",
       "destination": "/api/notes?device=:action"
     },

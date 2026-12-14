@@ -12,6 +12,8 @@
     "fixture:7": "node scripts/fixture-7.mjs",
     "xdr:run": "node scripts/xdr-run.mjs",
     "test:device": "node --test test/device-gate.test.mjs",
+    "test:ops": "node --test test/ops-summary.test.mjs",
+    "matrix:run": "node scripts/matrix-run.mjs",
     "test:restore": "node --test test/restore.test.mjs test/policy-backup.test.mjs",
     "policy:snapshot": "node scripts/policy-backup.mjs snapshot",
     "policy:verify": "node scripts/policy-backup.mjs verify",
