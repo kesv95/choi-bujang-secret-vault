@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BYTE BACK | 점령된 자료실</title>
+  <meta name="theme-color" content="#101a28">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; }
     body { margin: 0; min-height: 100vh; background: #101a28; color: #ecf4ff; }
@@ -24,15 +28,22 @@
     li { border: 1px solid #51667c; border-radius: 14px; padding: 17px 19px; background: #1a2a3d; }
     strong { display: block; font-size: 18px; margin-bottom: 5px; }
     li span { color: #bfd0e5; white-space: pre-wrap; }
+    .notice.warn { border-color: #d9b45a; color: #fff1cc; background: #5a45103a; }
+    .device-card { margin: 18px 0; padding: 16px 18px; border: 1px solid #51667c; border-radius: 14px; background: #152335; }
+    .device-card h2 { margin: 0 0 8px; font-size: 18px; }
+    .device-card p, .device-card small { font-size: 15px; line-height: 1.6; }
+    .device-list li { padding: 12px 14px; }
+    .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2a3f57; color: #bfd0e5; margin-left: 6px; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
-    <div class="eyebrow">BYTE BACK · 5단계 서버 한곳으로</div>
+    <div class="eyebrow">BYTE BACK · 11단계 나만의 접속 앱</div>
     <h1>점령된 자료실</h1>
     <p>로그인한 사람만 자기 가상 메모를 볼 수 있습니다. 로그인과 자료 요청은 모두 서버를 거치고, 서버가 토큰을 직접 검증합니다. 아래 기록은 모두 실습을 위해 만든 가상 자료입니다.</p>
     <div id="status" class="notice" role="status" aria-live="polite">상태를 확인하는 중입니다.</div>
+    <div id="offline" class="notice warn" role="status" hidden>오프라인입니다. 보호 자료와 기기 승인 정보는 이 기기에 저장해 두지 않으므로, 연결되면 서버에서 다시 확인하고 불러옵니다.</div>
 
     <section id="auth" hidden>
       <form id="login-form">
@@ -45,11 +56,29 @@
       </form>
     </section>
 
+    <section id="device" class="device-card" hidden aria-live="polite">
+      <h2 id="device-title">이 기기는 아직 승인되지 않았습니다</h2>
+      <p id="device-text"></p>
+      <form id="device-form" class="row">
+        <label id="device-label-wrap">기기 이름 <input id="device-label" maxlength="60" autocomplete="off"></label>
+        <label id="device-password-wrap" hidden>비밀번호 다시 확인 <input id="device-password" type="password" autocomplete="current-password"></label>
+        <div class="row"><button type="submit" id="device-action">이 기기 승인 요청</button></div>
+      </form>
+      <small>승인 여부는 서버가 정합니다. 앱으로 설치했다는 표시나 이 화면의 버튼만으로는 기기가 믿을 수 있게 되지 않습니다.</small>
+    </section>
+
     <section id="vault" hidden>
       <div class="row">
         <span id="who"></span>
+        <span id="device-badge" class="badge" hidden></span>
+        <button type="button" class="ghost" id="install" hidden>앱으로 설치</button>
         <button type="button" class="ghost" id="logout">로그아웃</button>
       </div>
+      <section id="device-manage" class="device-card" hidden>
+        <h2>내 기기</h2>
+        <p>다른 기기가 승인을 요청하면 여기에 나타납니다. 승인과 회수는 이 기기의 서명된 요청으로만 서버에 전달됩니다.</p>
+        <ul id="device-list" class="device-list"></ul>
+      </section>
       <form id="note-form">
         <label>제목 <input id="note-title" maxlength="200" required></label>
         <label>내용 <textarea id="note-body" rows="3" maxlength="5000"></textarea></label>
@@ -62,15 +91,39 @@
     </section>
   </main>
   <script type="module">
-    // 5단계: 이 화면은 Supabase를 직접 부르지 않습니다. 로그인과 메모 요청은 모두 같은 서버(/api/...)로 갑니다.
+    // 11단계: 이 화면은 설치형 웹앱(manifest·service worker)이면서, 서버가 승인한 기기에서만 자료실을 엽니다.
+    // - 로그인과 메모 요청은 5단계처럼 모두 같은 서버(/api/...)로 갑니다. 화면에는 Supabase 키가 없습니다.
+    // - 기기 승인 여부는 서버가 정합니다(/api/devices/status). 승인 전에는 메모를 불러오지도, 칸을 보이지도 않습니다.
+    // - 승인된 기기만 서버에서 요청 서명 키를 받고, 키는 이 탭의 메모리(JS 변수)에만 둡니다.
+    //   localStorage·sessionStorage·IndexedDB·쿠키에 키나 토큰을 넣지 않습니다.
+    // - 메모 요청마다 method·경로·본문 지문·시각·nonce 를 HMAC 으로 서명해 X-Aleph-Signature 헤더로 보냅니다.
     const $ = (id) => document.getElementById(id);
+    const encoder = new TextEncoder();
     let token = null;
     let editingId = null;
     let refreshTimer = null;
+    let device = null; // 서버가 알려 준 이 기기의 상태
+    let signing = null; // { cryptoKey, bucket, validUntil } 메모리에만 있습니다.
+    let installPrompt = null;
 
     function say(message, ok = false) {
       $('status').textContent = message;
       $('status').className = ok ? 'notice ok' : 'notice';
+    }
+
+    const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+      .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+    const fromB64url = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+    const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const sha256Hex = async (text) => hex(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+    // 서버(src/device-gate.mjs 의 canonicalJson)와 같은 규칙: 객체 키를 정렬한 JSON.
+    function canonical(value) {
+      if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+      if (value && typeof value === 'object') {
+        return '{' + Object.keys(value).sort().filter((k) => value[k] !== undefined)
+          .map((k) => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+      }
+      return JSON.stringify(value) ?? 'null';
     }
 
     async function post(path, body, headers = {}) {
@@ -100,18 +153,169 @@
       return null;
     }
 
+    // 로그인 토큰만 붙이는 서버 요청(서명이 필요 없는 기기 상태·승인 요청용).
+    async function authed(path, body, retried = false) {
+      const result = await post(path, body, { Authorization: 'Bearer ' + token });
+      if (result.status === 401 && !retried && await refresh()) return authed(path, body, true);
+      return result;
+    }
+
+    // ----- 기기 승인 -----
+    function defaultDeviceLabel() {
+      const platform = (navigator.userAgentData?.platform || navigator.platform || '내 기기').slice(0, 30);
+      return platform + ' 브라우저';
+    }
+
+    function adoptDevice(data) {
+      device = data;
+      signing = null;
+      if (data?.state === 'approved' && data.signing?.key) {
+        crypto.subtle.importKey('raw', fromB64url(data.signing.key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+          .then((cryptoKey) => {
+            signing = { cryptoKey, bucket: data.signing.bucket, validUntil: Date.now() + data.signing.valid_seconds * 1000 };
+          });
+      }
+    }
+
+    async function loadDevice() {
+      const result = await authed('/api/devices/status', {});
+      if (!result.ok) throw new Error(result.data?.error || '기기 상태를 확인하지 못했습니다.');
+      adoptDevice(result.data);
+      // 키 가져오기가 끝날 때까지 기다립니다(메모리 안의 계산이라 짧습니다).
+      for (let i = 0; i < 20 && device.state === 'approved' && !signing; i += 1) await new Promise((r) => setTimeout(r, 10));
+      return device;
+    }
+
+    async function signedHeader(method, path, bodyText) {
+      if (!signing || Date.now() > signing.validUntil) await loadDevice();
+      if (!signing) throw new Error('이 기기는 서버에서 승인되지 않았습니다.');
+      const ts = String(Math.floor(Date.now() / 1000));
+      const nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
+      const bodySha = await sha256Hex(bodyText ?? '');
+      const text = ['v1', method, path, bodySha, ts, nonce, device.device_id].join('\n');
+      const mac = await crypto.subtle.sign('HMAC', signing.cryptoKey, encoder.encode(text));
+      return ['v1', ts, nonce, signing.bucket, b64url(mac)].join('.');
+    }
+
+    // 서명한 요청. body 는 객체(없으면 undefined)이며, 서명한 그대로의 정렬된 JSON 을 보냅니다.
+    // GET·DELETE 는 본문이 없으므로 빈 본문으로 서명합니다.
     async function api(path, options = {}, retried = false) {
-      const response = await fetch(path, {
-        ...options, cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      });
+      const method = options.method || 'GET';
+      const bodyless = method === 'GET' || method === 'DELETE';
+      const bodyText = bodyless ? undefined : canonical(options.body ?? {});
+      const headers = { Authorization: 'Bearer ' + token, 'X-Aleph-Signature': await signedHeader(method, path, bodyText) };
+      if (bodyText !== undefined) headers['Content-Type'] = 'application/json';
+      const response = await fetch(path, { method, cache: 'no-store', credentials: 'same-origin', headers, body: bodyText });
       let data = null;
       try { data = await response.json(); } catch { /* JSON이 아닌 응답 */ }
-      if (response.status === 401 && !retried && await refresh()) return api(path, options, true);
+      if (response.status === 401 && data?.error === 'UNAUTHENTICATED' && !retried && await refresh()) return api(path, options, true);
+      if (response.status === 401 && /^SIGNATURE_(EXPIRED|KEY_EXPIRED|INVALID)$/u.test(data?.error ?? '') && !retried) {
+        signing = null; // 키나 시각이 어긋났으면 서버에서 키를 다시 받아 한 번만 다시 시도합니다.
+        return api(path, options, true);
+      }
+      if (response.status === 403 && data?.error === 'DEVICE_NOT_APPROVED') {
+        await enterDevice();
+        throw new Error('이 기기는 서버에서 승인되지 않았습니다.');
+      }
       if (!response.ok) throw new Error((data && (data.message || data.error)) || '요청이 거부되었습니다 (' + response.status + ')');
       return data;
     }
 
+    function setDevicePanel() {
+      const state = device?.state ?? 'none';
+      const selfApprove = Boolean(device?.can_self_approve);
+      $('device-label-wrap').hidden = state !== 'none' && state !== 'revoked';
+      $('device-password-wrap').hidden = !(state === 'pending' && selfApprove);
+      $('device-action').hidden = state === 'approved';
+      if (state === 'none' || state === 'revoked') {
+        $('device-title').textContent = state === 'revoked' ? '이 기기는 승인이 거부되었거나 회수되었습니다' : '이 기기는 아직 승인되지 않았습니다';
+        $('device-text').textContent = '승인 전에는 보호 자료를 불러오지도, 보여 주지도 않습니다. 이름을 정해 승인을 요청하면 서버가 이 기기를 등록부에 올립니다.';
+        $('device-action').textContent = '이 기기 승인 요청';
+        if (!$('device-label').value) $('device-label').value = defaultDeviceLabel();
+      } else if (state === 'pending' && selfApprove) {
+        $('device-title').textContent = '승인 대기 중: 첫 기기입니다';
+        $('device-text').textContent = '아직 승인된 기기가 없습니다. 비밀번호를 다시 입력하면 서버가 직접 확인한 뒤 이 기기를 승인합니다. 비밀번호는 저장하지 않습니다.';
+        $('device-action').textContent = '비밀번호를 확인하고 승인';
+      } else if (state === 'pending') {
+        $('device-title').textContent = '승인 대기 중';
+        $('device-text').textContent = '이미 승인된 기기가 있습니다. 그 기기의 "내 기기" 목록에서 이 기기를 승인해야 열립니다. 승인한 뒤 아래 버튼으로 다시 확인하세요.';
+        $('device-action').textContent = '승인 여부 다시 확인';
+      }
+    }
+
+    function renderDevices() {
+      const list = $('device-list');
+      const others = device?.devices ?? [];
+      $('device-manage').hidden = !others.length;
+      list.replaceChildren(...others.map((item) => {
+        const li = document.createElement('li');
+        const name = document.createElement('strong');
+        name.textContent = item.label;
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = item.status === 'pending' ? '승인 대기' : '승인됨';
+        name.append(badge);
+        const row = document.createElement('div');
+        row.className = 'row';
+        const act = (text, cls, path, body) => {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = cls; button.textContent = text;
+          button.addEventListener('click', async () => {
+            try { await api(path, { method: 'POST', body }); await loadDevice(); renderDevices(); say('기기 목록을 갱신했습니다.', true); }
+            catch (error) { say(error.message); }
+          });
+          return button;
+        };
+        if (item.status === 'pending') {
+          row.append(act('승인', '', '/api/devices/decide', { id: item.id, decision: 'approve' }),
+            act('거부', 'danger', '/api/devices/decide', { id: item.id, decision: 'deny' }));
+        } else {
+          row.append(act('회수', 'danger', '/api/devices/revoke', { id: item.id }));
+        }
+        li.append(name, row);
+        return li;
+      }));
+    }
+
+    // 로그인한 뒤: 서버에 이 기기의 상태를 묻고, 승인된 경우에만 자료실을 엽니다.
+    async function enterDevice() {
+      try { await loadDevice(); } catch (error) { device = null; signing = null; say(error.message); }
+      const approved = device?.state === 'approved';
+      $('device').hidden = approved || !token;
+      $('vault').hidden = !approved;
+      $('notes').replaceChildren();
+      if (approved) {
+        $('device-badge').hidden = false;
+        $('device-badge').textContent = '승인된 기기: ' + (device.label || '');
+        renderDevices();
+        say('서버가 이 기기를 확인했습니다. 내 가상 메모를 불러옵니다.', true);
+        await load();
+      } else {
+        $('device-badge').hidden = true;
+        $('device-manage').hidden = true;
+        setDevicePanel();
+        say('이 기기는 아직 서버에서 승인되지 않았습니다. 승인 전에는 자료가 보이지 않습니다.');
+      }
+    }
+
+    $('device-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const state = device?.state ?? 'none';
+      let result;
+      if (state === 'none' || state === 'revoked') {
+        result = await authed('/api/devices/request', { label: $('device-label').value });
+      } else if (state === 'pending' && device.can_self_approve) {
+        result = await authed('/api/devices/approve', { password: $('device-password').value });
+        $('device-password').value = '';
+      } else {
+        result = await authed('/api/devices/status', {});
+      }
+      if (!result.ok) { say(result.data?.message || result.data?.error || '요청을 처리하지 못했습니다.'); return; }
+      adoptDevice(result.data);
+      await enterDevice();
+    });
+
+    // ----- 메모 -----
     function render(notes) {
       const list = $('notes');
       if (!notes.length) {
@@ -164,17 +368,18 @@
 
     function show(session) {
       $('auth').hidden = Boolean(session);
-      $('vault').hidden = !session;
       if (session) {
         $('who').textContent = '로그인 중: ' + (session.email ?? '');
-        say('로그인했습니다. 내 가상 메모를 불러옵니다.', true);
-        load();
+        $('vault').hidden = true;
+        enterDevice();
       } else {
         clearTimeout(refreshTimer);
-        token = null;
+        token = null; device = null; signing = null;
+        $('device').hidden = true;
+        $('vault').hidden = true;
         $('notes').replaceChildren();
         resetForm();
-        say('로그아웃 상태입니다. 로그인하면 가상 메모가 보입니다.');
+        say('로그아웃 상태입니다. 로그인하면 이 기기의 승인 상태를 서버에서 확인합니다.');
       }
     }
 
@@ -203,7 +408,7 @@
     $('note-cancel').addEventListener('click', resetForm);
     $('note-form').addEventListener('submit', async (event) => {
       event.preventDefault();
-      const payload = JSON.stringify({ title: $('note-title').value, body: $('note-body').value });
+      const payload = { title: $('note-title').value, body: $('note-body').value };
       try {
         if (editingId) await api('/api/notes/' + editingId, { method: 'PUT', body: payload });
         else await api('/api/notes', { method: 'POST', body: payload });
@@ -212,6 +417,25 @@
         await load();
       } catch (error) { say(error.message); }
     });
+
+    // ----- 설치형 앱(manifest + service worker) -----
+    // 설치는 화면 모양과 시작 위치만 바꿉니다. 설치했다는 사실은 서버에 기기 신뢰로 전달되지 않습니다.
+    window.addEventListener('beforeinstallprompt', (event) => {
+      event.preventDefault();
+      installPrompt = event;
+      $('install').hidden = false;
+    });
+    $('install').addEventListener('click', async () => {
+      if (!installPrompt) return;
+      installPrompt.prompt();
+      installPrompt = null;
+      $('install').hidden = true;
+    });
+    const syncOffline = () => { $('offline').hidden = navigator.onLine; };
+    window.addEventListener('online', syncOffline);
+    window.addEventListener('offline', syncOffline);
+    syncOffline();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* 등록하지 못해도 앱은 그대로 동작합니다. */ });
 
     show(await refresh());
   </script>
