@@ -170,11 +170,11 @@ async function handleOps({ request, response, rt, who, requestId, action }) {
     for (const part of [devices, backups, auditRows]) if (part.error) throw new Error(part.error.code ?? 'store');
     let policy;
     try {
-      const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+      // 파일 경로를 글자 그대로 적어야 Vercel 이 이 파일들을 서버 함수에 함께 넣습니다.
       policy = policyStatus({
-        verified: JSON.parse(read('../policy/verified-policy.json')),
-        config: JSON.parse(read('../aleph.config.json')),
-        schemaSql: read('../supabase/schema.sql'),
+        verified: JSON.parse(readFileSync(new URL('../policy/verified-policy.json', import.meta.url), 'utf8')),
+        config: JSON.parse(readFileSync(new URL('../aleph.config.json', import.meta.url), 'utf8')),
+        schemaSql: readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'),
       });
     } catch {
       policy = { source: 'live_server_read', snapshotOk: false, reason: '정책 파일을 읽지 못했습니다.' };
