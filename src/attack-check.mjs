@@ -61,6 +61,7 @@ export async function runAttackChecks(config) {
       body: JSON.stringify({ password: 'not-a-real-password' }) });
     const deviceFake = await call('/api/devices/status', { method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${forged}` }, body: '{}' });
+    const opsNoToken = config.step >= 12 ? await call('/api/ops/summary') : null;
     extra.push(
       { attackId: 'manifest_public', expected: 'manifest 는 200 이고 name·start_url·display 가 있음',
         observed: `HTTP ${manifest.status}, 필수 항목 ${manifestOk ? '있음' : '없음'}` },
@@ -72,6 +73,10 @@ export async function runAttackChecks(config) {
       { attackId: 'forged_token_device_status', expected: '서명 없는 가짜 토큰으로 기기 상태를 물으면 401 또는 403',
         observed: await describe(deviceFake) },
     );
+    if (opsNoToken) {
+      extra.push({ attackId: 'no_token_ops_summary', expected: '로그인 없는 탈환 작전실 요약 요청은 401 또는 403',
+        observed: await describe(opsNoToken) });
+    }
   }
   return [
     { attackId: 'no_token_list', expected: '로그인 없는 목록 요청은 401 또는 403과 JSON 오류',

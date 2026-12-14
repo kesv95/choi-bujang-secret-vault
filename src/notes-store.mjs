@@ -40,6 +40,8 @@ export function createNotesStore(db) {
         }, { onConflict: 'note_id' }),
         getBackup: (id) => backups().select(BACKUP_COLUMNS).eq('note_id', id).eq('owner_id', ownerId).maybeSingle(),
         listBackups: () => backups().select('note_id').eq('owner_id', ownerId),
+        // 12단계: 탈환 작전실이 이벤트 이름별 건수만 셉니다(읽기 전용, 상세 내용 열은 가져오지 않습니다).
+        listAuditEvents: () => audit().select('event').eq('owner_id', ownerId).limit(1000),
 
         // 복원: 사본의 해시를 다시 계산해 맞을 때만, 그 메모 한 건만 되돌립니다. 다른 메모와 감사 기록은 건드리지 않습니다.
         async restore(id) {
